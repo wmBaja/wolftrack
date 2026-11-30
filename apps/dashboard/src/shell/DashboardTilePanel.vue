@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, inject, onBeforeUnmount, ref, type Component } from 'vue'
+import { computed, h, inject, onBeforeUnmount, ref, type Component, type ComputedRef } from 'vue'
 import type { Direction, GridviewPanelApi } from 'dockview-vue'
 import ContextMenu from '@imengyu/vue3-context-menu'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
@@ -7,6 +7,9 @@ import { useWidgetStore } from '@/core/stores/widgetStore'
 import { widgets } from '@/shell/registries'
 import MissingWidget from '@/shell/MissingWidget.vue'
 import PluginErrorBoundary from '@/shell/PluginErrorBoundary.vue'
+import type { PendingWidgetPlacement, WidgetPlacement } from '@/core/stores/widgetStore'
+
+type SplitDirection = Exclude<Direction, 'within'>
 
 let pointerTileDrag: {
   sourceId: string
@@ -31,6 +34,10 @@ const repositionPanel = inject<(sourceId: string, targetId: string, direction: D
 )
 const maximized = ref(false)
 const widget = computed(() => widgetStore.getWidgetById(props.params.widgetId))
+const pendingPlacement = inject<ComputedRef<PendingWidgetPlacement | null>>('wolftrack-pending-widget-placement')
+const placePendingWidget = inject<(placement: WidgetPlacement) => void>('wolftrack-place-pending-widget')
+const isPlacementTarget = computed(() => pendingPlacement?.value?.tabId === props.params.tabId)
+const placementDirection = ref<SplitDirection | null>(null)
 const component = computed<Component>(() => widgets.get(widget.value?.type ?? '')?.component ?? MissingWidget)
 const availableWidgets = computed(() => [...widgets.entries.value].sort((a, b) => a.title.localeCompare(b.title)))
 const otherDashboards = computed(() => workspaceStore.tabs.filter(
@@ -137,13 +144,45 @@ function clearDropPreview() {
   activeDropRegion = undefined
 }
 
-function directionAt(target: HTMLElement, x: number, y: number): Direction {
+function directionAt(target: HTMLElement, x: number, y: number): SplitDirection {
   const bounds = target.getBoundingClientRect()
   const horizontal = Math.abs(x - (bounds.left + bounds.width / 2)) / bounds.width
     > Math.abs(y - (bounds.top + bounds.height / 2)) / bounds.height
   return horizontal
     ? x < bounds.left + bounds.width / 2 ? 'left' : 'right'
     : y < bounds.top + bounds.height / 2 ? 'above' : 'below'
+}
+
+function updatePlacementPreview(event: PointerEvent) {
+  const target = event.currentTarget
+  if (!(target instanceof HTMLElement)) return
+  placementDirection.value = directionAt(target, event.clientX, event.clientY)
+}
+
+function placeFromPointer(event: MouseEvent) {
+  const target = event.currentTarget
+  if (!(target instanceof HTMLElement)) return
+  const direction = directionAt(target, event.clientX, event.clientY)
+  placePendingWidget?.({ kind: 'split', targetId: props.params.widgetId, direction })
+}
+
+function handlePlacementKeydown(event: KeyboardEvent) {
+  const directions: Record<string, SplitDirection> = {
+    ArrowUp: 'above',
+    ArrowDown: 'below',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+  }
+  const direction = directions[event.key]
+  if (direction) {
+    event.preventDefault()
+    placementDirection.value = direction
+    return
+  }
+  if ((event.key === 'Enter' || event.key === ' ') && placementDirection.value) {
+    event.preventDefault()
+    placePendingWidget?.({ kind: 'split', targetId: props.params.widgetId, direction: placementDirection.value })
+  }
 }
 
 function showDropPreview(target: HTMLElement, direction: Direction) {
@@ -205,6 +244,24 @@ function showDropPreview(target: HTMLElement, direction: Direction) {
           <component :is="component" :widget-id="params.widgetId" />
         </PluginErrorBoundary>
       </div>
+      <div
+        v-if="isPlacementTarget"
+        class="tile-placement-targets"
+        role="button"
+        tabindex="0"
+        aria-label="Choose a side of this widget to split"
+        @pointermove="updatePlacementPreview"
+        @pointerleave="placementDirection = null"
+        @keydown="handlePlacementKeydown"
+        @click.stop="placeFromPointer"
+      >
+        <div
+          v-if="placementDirection"
+          class="tile-placement-preview"
+          :class="`tile-placement-preview--${placementDirection}`"
+          aria-hidden="true"
+        />
+      </div>
     </section>
   </Teleport>
 </template>
@@ -232,6 +289,23 @@ function showDropPreview(target: HTMLElement, direction: Direction) {
   height: auto;
   box-shadow: 0 12px 50px rgb(0 0 0 / 55%);
 }
+.tile-placement-targets {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+.tile-placement-preview {
+  position: absolute;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  pointer-events: none;
+}
+.tile-placement-preview--above { top: 0; right: 0; bottom: 50%; left: 0; border-bottom: 2px solid var(--color-accent); }
+.tile-placement-preview--below { top: 50%; right: 0; bottom: 0; left: 0; border-top: 2px solid var(--color-accent); }
+.tile-placement-preview--left { top: 0; right: 50%; bottom: 0; left: 0; border-right: 2px solid var(--color-accent); }
+.tile-placement-preview--right { top: 0; right: 0; bottom: 0; left: 50%; border-left: 2px solid var(--color-accent); }
 .tile-panel__content { flex: 1; min-width: 0; min-height: 0; }
 :deep(.base-widget__header) { cursor: grab; }
 :deep(.base-widget__header:active) { cursor: grabbing; }

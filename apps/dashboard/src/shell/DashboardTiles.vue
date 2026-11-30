@@ -7,6 +7,7 @@ import 'dockview-vue/dist/styles/dockview.css'
 import ContextMenu from '@imengyu/vue3-context-menu'
 import { confirmDialog } from '@/core/dialog'
 import { useWidgetStore } from '@/core/stores/widgetStore'
+import type { WidgetPlacement } from '@/core/stores/widgetStore'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
 import { commands, panels } from '@/shell/registries'
 import DashboardTilePanel from '@/shell/DashboardTilePanel.vue'
@@ -20,6 +21,8 @@ const widgetStore = useWidgetStore()
 const dashboardTabId = computed(() => props.tabId ?? workspaceStore.document.activeTabId)
 const dashboard = computed(() => workspaceStore.getDashboardTab(dashboardTabId.value))
 const dashboardWidgets = computed(() => dashboard.value?.layout.widgets ?? [])
+const pendingPlacement = computed(() => widgetStore.pendingPlacement)
+const isPlacementMode = computed(() => pendingPlacement.value?.tabId === dashboardTabId.value)
 const dashboardCommands = computed(() => commandsForTab(commands.entries.value, dashboard.value, true))
 const dashboardPanels = computed(() => panels.entries.value
   .filter((panel) => panel.location === 'dashboard')
@@ -87,6 +90,7 @@ const canvasStageHeight = computed(() => Math.max(viewportHeight.value, canvasHe
 
 onMounted(() => { void workspaceStore.load() })
 onMounted(() => {
+  window.addEventListener('keydown', handlePlacementKeydown)
   const viewport = viewportElement.value
   if (!viewport) return
   const updateViewportSize = () => {
@@ -118,6 +122,7 @@ onMounted(() => {
   window.addEventListener('pointermove', normalizeSashPointerMove, true)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handlePlacementKeydown)
   window.removeEventListener('pointermove', normalizeSashPointerMove, true)
   window.removeEventListener('pointermove', panCanvas, true)
   window.removeEventListener('pointerup', finishCanvasPan)
@@ -218,6 +223,8 @@ function repositionPanel(sourceId: string, targetId: string, direction: Directio
 }
 
 provide('wolftrack-reposition-panel', repositionPanel)
+provide('wolftrack-pending-widget-placement', pendingPlacement)
+provide('wolftrack-place-pending-widget', placePendingWidget)
 
 function syncPanels() {
   const api = gridApi.value
@@ -241,19 +248,32 @@ function syncPanels() {
     ids.forEach((id, index) => {
       if (api.getPanel(id)) return
       const previous = index > 0 ? ids[index - 1] : undefined
-      api.addPanel({
+      const placement = widgetStore.takePlacement(id)
+      const panelOptions = {
         id,
         component: 'widget',
         params: { widgetId: id, tabId: dashboardTabId.value },
         minimumWidth: MIN_WIDGET_WIDTH,
         minimumHeight: MIN_WIDGET_HEIGHT,
-        ...(previous ? {
-          position: {
-            direction: index % 2 === 0 ? 'below' : 'right',
-            referencePanel: previous,
-          },
-        } : {}),
-      })
+      }
+      if (placement?.kind === 'split' && api.getPanel(placement.targetId)) {
+        api.addPanel({
+          ...panelOptions,
+          position: { direction: placement.direction, referencePanel: placement.targetId },
+        })
+      } else if (placement?.kind === 'edge' && api.panels.length) {
+        addPanelAtCanvasEdge(api, panelOptions, placement.direction)
+      } else {
+        api.addPanel({
+          ...panelOptions,
+          ...(previous ? {
+            position: {
+              direction: index % 2 === 0 ? 'below' : 'right',
+              referencePanel: previous,
+            },
+          } : {}),
+        })
+      }
     })
   } finally {
     syncingPanels = false
@@ -261,6 +281,54 @@ function syncPanels() {
   updateCanvasMinimums()
   initializeCanvasSizeFromViewport()
   persistTileState()
+}
+
+function addPanelAtCanvasEdge(
+  api: GridviewApi,
+  panelOptions: {
+    id: string
+    component: string
+    params: { widgetId: string; tabId: string }
+    minimumWidth: number
+    minimumHeight: number
+  },
+  direction: Direction,
+) {
+  const previousWidth = canvasWidth.value
+  const previousHeight = canvasHeight.value
+  const isHorizontalEdge = direction === 'left' || direction === 'right'
+  api.orientation = isHorizontalEdge ? Orientation.HORIZONTAL : Orientation.VERTICAL
+
+  if (api.panels.length === 1) {
+    api.addPanel({ ...panelOptions, position: { direction, referencePanel: api.panels[0]!.id } })
+  } else {
+    const layout = api.toJSON()
+    const root = layout.grid.root as { type?: string; data?: unknown }
+    const childCount = root.type === 'branch' && Array.isArray(root.data) ? root.data.length : 1
+    const addAtStart = direction === 'left' || direction === 'above'
+    api.addPanel({ ...panelOptions, location: [addAtStart ? 0 : childCount] })
+  }
+
+  updateCanvasMinimums()
+  if (isHorizontalEdge) {
+    manualCanvasWidth.value = Math.max(previousWidth + MIN_WIDGET_WIDTH, minimumCanvasWidth.value)
+  } else {
+    manualCanvasHeight.value = Math.max(previousHeight + MIN_WIDGET_HEIGHT, minimumCanvasHeight.value)
+  }
+  initializeCanvasSizeFromViewport()
+}
+
+function placePendingWidget(placement: WidgetPlacement) {
+  if (pendingPlacement.value?.tabId !== dashboardTabId.value) return
+  widgetStore.confirmPendingPlacement(placement)
+}
+
+function cancelPendingPlacement() {
+  widgetStore.cancelPendingPlacement(dashboardTabId.value)
+}
+
+function handlePlacementKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && isPlacementMode.value) cancelPendingPlacement()
 }
 
 function updateCanvasMinimums() {
@@ -396,6 +464,7 @@ function startCanvasResize(event: PointerEvent) {
   if (event.button !== 0) return
   const target = event.target instanceof Element ? event.target : null
   if (!target) return
+  if (target.closest('.tile-placement-targets, .canvas-edge-placement, .placement-mode-banner')) return
   const sash = target.closest<HTMLElement>('.dv-sash')
   if (sash && gridApi.value && gridApi.value.panels.length > 1) {
     const split = sash.closest<HTMLElement>('.dv-split-view-container')
@@ -746,8 +815,28 @@ function disablePanel(panelId: string) {
             :components="tileComponents"
             @ready="onGridReady"
           />
+          <div v-if="isPlacementMode" class="canvas-edge-placement" role="group" aria-label="Place widget at a canvas edge">
+            <button
+              v-for="edge in [
+                { direction: 'above', className: 'top', label: 'Add a full-width row above the canvas' },
+                { direction: 'right', className: 'right', label: 'Add a full-height column to the right of the canvas' },
+                { direction: 'below', className: 'bottom', label: 'Add a full-width row below the canvas' },
+                { direction: 'left', className: 'left', label: 'Add a full-height column to the left of the canvas' },
+              ] as const"
+              :key="edge.direction"
+              type="button"
+              class="canvas-edge-placement__target"
+              :class="`canvas-edge-placement__target--${edge.className}`"
+              :aria-label="edge.label"
+              @click.stop="placePendingWidget({ kind: 'edge', direction: edge.direction })"
+            />
+          </div>
         </div>
       </div>
+    </div>
+    <div v-if="isPlacementMode" class="placement-mode-banner" role="status">
+      <span>Choose a side of a widget to split, or place it at a canvas edge.</span>
+      <button type="button" @click="cancelPendingPlacement">Cancel <kbd>Esc</kbd></button>
     </div>
     <input ref="importInput" class="hidden" type="file" accept=".json,application/json" @change="importWorkspace">
   </div>
@@ -796,6 +885,62 @@ function disablePanel(panelId: string) {
   left: 0;
   transform-origin: top left;
 }
+.placement-mode-banner {
+  position: absolute;
+  z-index: 30;
+  top: 12px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100% - 32px);
+  padding: 8px 10px 8px 14px;
+  transform: translateX(-50%);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-panel);
+  color: var(--color-text);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 25%);
+  font-size: 13px;
+}
+.placement-mode-banner button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.placement-mode-banner button:hover { background: var(--color-hover); }
+.placement-mode-banner kbd { color: var(--color-muted); font-size: 10px; }
+.canvas-edge-placement { position: absolute; z-index: 25; inset: 0; pointer-events: none; }
+.canvas-edge-placement__target {
+  position: absolute;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  outline: none;
+}
+.canvas-edge-placement__target:hover,
+.canvas-edge-placement__target:focus-visible {
+  border-color: color-mix(in srgb, var(--color-accent) 70%, var(--color-border));
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+}
+.canvas-edge-placement__target--top,
+.canvas-edge-placement__target--bottom { left: 28px; width: calc(100% - 56px); height: 28px; }
+.canvas-edge-placement__target--top { top: 0; }
+.canvas-edge-placement__target--bottom { bottom: 0; }
+.canvas-edge-placement__target--left,
+.canvas-edge-placement__target--right { top: 28px; width: 28px; height: calc(100% - 56px); }
+.canvas-edge-placement__target--left { left: 0; }
+.canvas-edge-placement__target--right { right: 0; }
 .tile-grid { width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .dashboard-tiles-container[data-canvas-resize-hover="width"]::before,
 .dashboard-tiles-container[data-canvas-resize-hover="height"]::before {
