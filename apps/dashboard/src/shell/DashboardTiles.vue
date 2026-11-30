@@ -60,6 +60,7 @@ const OUTER_EDGE_ALIGNMENT_TOLERANCE = 24
 const MAX_ZOOM_FACTOR = 4
 const MIN_ZOOM_STEP = 0.002
 let viewportResizeObserver: ResizeObserver | undefined
+let previousViewportSize: { width: number; height: number } | undefined
 
 const contentCanvasWidth = computed(() => Math.max(
   minimumCanvasWidth.value,
@@ -88,9 +89,27 @@ onMounted(() => {
   const viewport = viewportElement.value
   if (!viewport) return
   const updateViewportSize = () => {
+    const width = viewport.clientWidth
+    const height = viewport.clientHeight
+    const previousSize = previousViewportSize
     viewportWidth.value = viewport.clientWidth
     viewportHeight.value = viewport.clientHeight
+    previousViewportSize = { width, height }
     initializeCanvasSizeFromViewport()
+    if (previousSize && previousSize.width > 0 && previousSize.height > 0
+      && width > 0 && height > 0) {
+      // Keep the same proportion of the window occupied by the dashboard when
+      // the app is resized, while preserving the current layout and zoom.
+      const resizeFactor = Math.min(width / previousSize.width, height / previousSize.height)
+      const nextZoom = Math.max(
+        minimumZoom.value,
+        Math.min(minimumZoom.value * MAX_ZOOM_FACTOR, zoomScale.value * resizeFactor),
+      )
+      if (nextZoom !== zoomScale.value) {
+        zoomScale.value = nextZoom
+        scheduleTileStateSave()
+      }
+    }
   }
   updateViewportSize()
   viewportResizeObserver = new ResizeObserver(updateViewportSize)
