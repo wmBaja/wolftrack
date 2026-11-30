@@ -14,9 +14,9 @@ function disablePanel(id: string) {
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col">
+  <div class="h-screen flex flex-col overflow-hidden">
     <NavBar />
-    <main class="flex-1">
+    <main class="min-h-0 flex-1">
       <RouterView />
       <DialogBox />
     </main>
