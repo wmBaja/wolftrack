@@ -149,6 +149,12 @@ watch(canvasZoom, (nextScale, previousScale) => {
   viewport.scrollTop *= nextScale / previousScale
 })
 
+watch(() => workspaceStore.document.activeTabId, (activeTabId) => {
+  if (activeTabId === dashboardTabId.value) {
+    restoreCanvasView(dashboard.value?.layout.state)
+  }
+})
+
 function onGridReady({ api }: GridviewReadyEvent) {
   gridApi.value = api
   const state = dashboard.value?.layout.state
@@ -167,14 +173,14 @@ function onGridReady({ api }: GridviewReadyEvent) {
   }
 
   syncingPanels = true
-  syncPanels()
+  syncPanels(false)
   syncingPanels = false
 
   // Restored tile state is only accepted when it contains no unknown panel IDs.
   if (api.panels.some(panel => !widgetIds.has(panel.id))) {
     syncingPanels = true
     api.clear()
-    syncPanels()
+    syncPanels(false)
     syncingPanels = false
   }
 
@@ -226,7 +232,7 @@ provide('wolftrack-reposition-panel', repositionPanel)
 provide('wolftrack-pending-widget-placement', pendingPlacement)
 provide('wolftrack-place-pending-widget', placePendingWidget)
 
-function syncPanels() {
+function syncPanels(saveState = true) {
   const api = gridApi.value
   if (!api) return
   const ids = dashboardWidgets.value.map(widget => String(widget.i))
@@ -280,7 +286,7 @@ function syncPanels() {
   }
   updateCanvasMinimums()
   initializeCanvasSizeFromViewport()
-  persistTileState()
+  if (saveState) persistTileState()
 }
 
 function addPanelAtCanvasEdge(
@@ -382,14 +388,31 @@ function restoreCanvasView(state: TileLayoutState | null | undefined) {
     zoomScale.value = minimumZoom.value
   }
 
-  void nextTick(() => {
+  const savedPanX = (typeof saved?.panX === 'number' ? saved.panX : 0) * canvasZoom.value
+  const savedPanY = (typeof saved?.panY === 'number' ? saved.panY : 0) * canvasZoom.value
+  const applySavedPan = (attempt = 0) => {
     const viewport = viewportElement.value
     if (!viewport) return
-    const scale = canvasZoom.value
-    viewport.scrollLeft = (typeof saved?.panX === 'number' ? saved.panX : 0) * scale
-    viewport.scrollTop = (typeof saved?.panY === 'number' ? saved.panY : 0) * scale
-    scheduleTileStateSave()
-  })
+    if (!viewport.clientWidth || !viewport.clientHeight) {
+      if (attempt < 120) window.requestAnimationFrame(() => applySavedPan(attempt + 1))
+      return
+    }
+
+    const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth
+    const maxScrollTop = viewport.scrollHeight - viewport.clientHeight
+    const canRestoreX = savedPanX <= maxScrollLeft + 1
+    const canRestoreY = savedPanY <= maxScrollTop + 1
+    if (canRestoreX && canRestoreY) {
+      viewport.scrollLeft = savedPanX
+      viewport.scrollTop = savedPanY
+      scheduleTileStateSave()
+      return
+    }
+
+    if (attempt < 120) window.requestAnimationFrame(() => applySavedPan(attempt + 1))
+  }
+
+  void nextTick(() => window.requestAnimationFrame(() => applySavedPan()))
 }
 
 function zoomCanvas(event: WheelEvent) {
@@ -423,6 +446,23 @@ function scheduleTileStateSave() {
 }
 
 function saveCanvasPan() {
+  const viewport = viewportElement.value
+  if (!viewport?.clientWidth || !viewport.clientHeight) return
+
+  const state = dashboard.value?.layout.state ?? {}
+  const previousView = state.view && typeof state.view === 'object'
+    ? state.view as Record<string, unknown>
+    : {}
+  workspaceStore.setDashboardTileState(dashboardTabId.value, {
+    ...state,
+    view: {
+      ...previousView,
+      zoomScale: canvasZoom.value,
+      zoomScaleVersion: 2,
+      panX: viewport.scrollLeft / canvasZoom.value,
+      panY: viewport.scrollTop / canvasZoom.value,
+    },
+  })
   scheduleTileStateSave()
 }
 
@@ -690,6 +730,12 @@ function findSavedPanelMinimums(widgetId: string) {
 function persistTileState() {
   const api = gridApi.value
   if (!api || syncingPanels) return
+  const previousState = dashboard.value?.layout.state
+  const previousView = previousState?.view && typeof previousState.view === 'object'
+    ? previousState.view as Record<string, unknown>
+    : {}
+  const viewport = viewportElement.value
+  const hasViewportSize = Boolean(viewport?.clientWidth && viewport.clientHeight)
   const state = api.panels.length ? {
     ...JSON.parse(JSON.stringify(api.toJSON())),
     ...(manualCanvasWidth.value || manualCanvasHeight.value ? {
@@ -701,8 +747,12 @@ function persistTileState() {
     view: {
       zoomScale: zoomScale.value,
       zoomScaleVersion: 2,
-      panX: viewportElement.value ? viewportElement.value.scrollLeft / canvasZoom.value : 0,
-      panY: viewportElement.value ? viewportElement.value.scrollTop / canvasZoom.value : 0,
+      panX: hasViewportSize && viewport
+        ? viewport.scrollLeft / canvasZoom.value
+        : typeof previousView.panX === 'number' ? previousView.panX : 0,
+      panY: hasViewportSize && viewport
+        ? viewport.scrollTop / canvasZoom.value
+        : typeof previousView.panY === 'number' ? previousView.panY : 0,
     },
   } as TileLayoutState : null
   workspaceStore.setDashboardTileState(dashboardTabId.value, state)
