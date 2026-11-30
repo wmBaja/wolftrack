@@ -48,6 +48,7 @@ const activeCanvasResize = ref<{
   target: HTMLElement
   mode: 'border' | 'sash'
 } | null>(null)
+const activeCanvasPan = ref<{ pointerId: number; lastClientX: number; lastClientY: number } | null>(null)
 let syncingPanels = false
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let resizeAutogrowTimer: ReturnType<typeof setInterval> | undefined
@@ -118,6 +119,9 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', normalizeSashPointerMove, true)
+  window.removeEventListener('pointermove', panCanvas, true)
+  window.removeEventListener('pointerup', finishCanvasPan)
+  window.removeEventListener('pointercancel', finishCanvasPan)
   window.removeEventListener('pointermove', resizeCanvas, true)
   window.removeEventListener('pointerup', finishCanvasResize)
   window.removeEventListener('pointercancel', finishCanvasResize)
@@ -351,6 +355,40 @@ function scheduleTileStateSave() {
 }
 
 function saveCanvasPan() {
+  scheduleTileStateSave()
+}
+
+function startCanvasPan(event: PointerEvent) {
+  if (event.button !== 1 || !viewportElement.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  activeCanvasPan.value = {
+    pointerId: event.pointerId,
+    lastClientX: event.clientX,
+    lastClientY: event.clientY,
+  }
+  window.addEventListener('pointermove', panCanvas, true)
+  window.addEventListener('pointerup', finishCanvasPan)
+  window.addEventListener('pointercancel', finishCanvasPan)
+}
+
+function panCanvas(event: PointerEvent) {
+  const pan = activeCanvasPan.value
+  const viewport = viewportElement.value
+  if (!pan || !viewport || event.pointerId !== pan.pointerId) return
+  event.preventDefault()
+  viewport.scrollLeft -= event.clientX - pan.lastClientX
+  viewport.scrollTop -= event.clientY - pan.lastClientY
+  pan.lastClientX = event.clientX
+  pan.lastClientY = event.clientY
+}
+
+function finishCanvasPan(event: PointerEvent) {
+  if (activeCanvasPan.value?.pointerId !== event.pointerId) return
+  activeCanvasPan.value = null
+  window.removeEventListener('pointermove', panCanvas, true)
+  window.removeEventListener('pointerup', finishCanvasPan)
+  window.removeEventListener('pointercancel', finishCanvasPan)
   scheduleTileStateSave()
 }
 
@@ -682,6 +720,8 @@ function disablePanel(panelId: string) {
     <div
       ref="viewportElement"
       class="dashboard-viewport"
+      :class="{ 'is-panning': activeCanvasPan !== null }"
+      @pointerdown.capture="startCanvasPan"
       @wheel="zoomCanvas"
       @scroll="saveCanvasPan"
     >
@@ -725,6 +765,8 @@ function disablePanel(panelId: string) {
   scrollbar-width: thin;
   scrollbar-color: var(--color-border) transparent !important;
 }
+.dashboard-viewport.is-panning,
+.dashboard-viewport.is-panning * { cursor: grabbing !important; user-select: none !important; }
 .dashboard-viewport::-webkit-scrollbar {
   width: 10px;
   height: 10px;
