@@ -29,6 +29,9 @@ const importInput = ref<HTMLInputElement>()
 const gridApi = shallowRef<GridviewApi>()
 const viewportElement = ref<HTMLDivElement>()
 const canvasElement = ref<HTMLDivElement>()
+const viewportWidth = ref(0)
+const viewportHeight = ref(0)
+const zoomScale = ref(1)
 const minimumCanvasWidth = ref(0)
 const minimumCanvasHeight = ref(0)
 const manualCanvasWidth = ref(0)
@@ -54,13 +57,53 @@ const MIN_WIDGET_WIDTH = 320
 const MIN_WIDGET_HEIGHT = 220
 const BORDER_RESIZE_HIT_SIZE = 32
 const OUTER_EDGE_ALIGNMENT_TOLERANCE = 24
+const MAX_ZOOM_FACTOR = 4
+const MIN_ZOOM_STEP = 0.002
+let viewportResizeObserver: ResizeObserver | undefined
+
+const contentCanvasWidth = computed(() => Math.max(
+  minimumCanvasWidth.value,
+  manualCanvasWidth.value,
+))
+const contentCanvasHeight = computed(() => Math.max(
+  minimumCanvasHeight.value,
+  manualCanvasHeight.value,
+))
+const canvasWidth = computed(() => Math.max(viewportWidth.value, contentCanvasWidth.value))
+const canvasHeight = computed(() => Math.max(viewportHeight.value, contentCanvasHeight.value))
+const minimumZoom = computed(() => {
+  if (!contentCanvasWidth.value || !contentCanvasHeight.value
+    || !viewportWidth.value || !viewportHeight.value) return 1
+  return Math.min(1, Math.max(
+    viewportWidth.value / contentCanvasWidth.value,
+    viewportHeight.value / contentCanvasHeight.value,
+  ))
+})
+const canvasZoom = computed(() => zoomScale.value)
+const canvasStageWidth = computed(() => Math.max(viewportWidth.value, canvasWidth.value * canvasZoom.value))
+const canvasStageHeight = computed(() => Math.max(viewportHeight.value, canvasHeight.value * canvasZoom.value))
 
 onMounted(() => { void workspaceStore.load() })
+onMounted(() => {
+  const viewport = viewportElement.value
+  if (!viewport) return
+  const updateViewportSize = () => {
+    viewportWidth.value = viewport.clientWidth
+    viewportHeight.value = viewport.clientHeight
+    initializeCanvasSizeFromViewport()
+  }
+  updateViewportSize()
+  viewportResizeObserver = new ResizeObserver(updateViewportSize)
+  viewportResizeObserver.observe(viewport)
+  window.addEventListener('pointermove', normalizeSashPointerMove, true)
+})
 onBeforeUnmount(() => {
+  window.removeEventListener('pointermove', normalizeSashPointerMove, true)
   window.removeEventListener('pointermove', resizeCanvas, true)
   window.removeEventListener('pointerup', finishCanvasResize)
   window.removeEventListener('pointercancel', finishCanvasResize)
   if (resizeAutogrowTimer) clearInterval(resizeAutogrowTimer)
+  viewportResizeObserver?.disconnect()
   disposables.forEach((disposable) => disposable.dispose())
   if (saveTimer) clearTimeout(saveTimer)
   persistTileState()
@@ -69,6 +112,13 @@ onBeforeUnmount(() => {
 watch(() => dashboardWidgets.value.map((widget) => String(widget.i)).join('|'), async () => {
   await nextTick()
   syncPanels()
+})
+
+watch(canvasZoom, (nextScale, previousScale) => {
+  const viewport = viewportElement.value
+  if (!viewport || previousScale <= 0 || nextScale === previousScale) return
+  viewport.scrollLeft *= nextScale / previousScale
+  viewport.scrollTop *= nextScale / previousScale
 })
 
 function onGridReady({ api }: GridviewReadyEvent) {
@@ -99,6 +149,8 @@ function onGridReady({ api }: GridviewReadyEvent) {
     syncPanels()
     syncingPanels = false
   }
+
+  restoreCanvasView(state)
 
   disposables.push(api.onDidLayoutChange(() => {
     updateCanvasMinimums()
@@ -138,6 +190,7 @@ function repositionPanel(sourceId: string, targetId: string, direction: Directio
     syncingPanels = false
   }
   updateCanvasMinimums()
+  initializeCanvasSizeFromViewport()
   persistTileState()
 }
 
@@ -183,6 +236,7 @@ function syncPanels() {
     syncingPanels = false
   }
   updateCanvasMinimums()
+  initializeCanvasSizeFromViewport()
   persistTileState()
 }
 
@@ -190,6 +244,22 @@ function updateCanvasMinimums() {
   const api = gridApi.value
   minimumCanvasWidth.value = api?.panels.length ? api.minimumWidth : 0
   minimumCanvasHeight.value = api?.panels.length ? api.minimumHeight : 0
+}
+
+function initializeCanvasSizeFromViewport() {
+  if (!gridApi.value?.panels.length) return
+  const viewport = viewportElement.value
+  if (!viewport?.clientWidth || !viewport.clientHeight) return
+  let initialized = false
+  if (!manualCanvasWidth.value) {
+    manualCanvasWidth.value = Math.max(viewport.clientWidth, minimumCanvasWidth.value)
+    initialized = true
+  }
+  if (!manualCanvasHeight.value) {
+    manualCanvasHeight.value = Math.max(viewport.clientHeight, minimumCanvasHeight.value)
+    initialized = true
+  }
+  if (initialized) scheduleTileStateSave()
 }
 
 function readSavedCanvasSize(state: TileLayoutState | null | undefined) {
@@ -203,6 +273,68 @@ function readSavedCanvasSize(state: TileLayoutState | null | undefined) {
   }
 }
 
+function restoreCanvasView(state: TileLayoutState | null | undefined) {
+  const view = state && typeof state === 'object'
+    ? (state as Record<string, unknown>).view
+    : undefined
+  const saved = view && typeof view === 'object' ? view as Record<string, unknown> : undefined
+  if (saved?.zoomScaleVersion === 2
+    && typeof saved.zoomScale === 'number'
+    && Number.isFinite(saved.zoomScale)) {
+    zoomScale.value = Math.max(
+      minimumZoom.value,
+      Math.min(minimumZoom.value * MAX_ZOOM_FACTOR, saved.zoomScale),
+    )
+  } else if (typeof saved?.zoom === 'number' && Number.isFinite(saved.zoom)) {
+    zoomScale.value = Math.max(1, Math.min(MAX_ZOOM_FACTOR, saved.zoom))
+  } else {
+    zoomScale.value = minimumZoom.value
+  }
+
+  void nextTick(() => {
+    const viewport = viewportElement.value
+    if (!viewport) return
+    const scale = canvasZoom.value
+    viewport.scrollLeft = (typeof saved?.panX === 'number' ? saved.panX : 0) * scale
+    viewport.scrollTop = (typeof saved?.panY === 'number' ? saved.panY : 0) * scale
+    scheduleTileStateSave()
+  })
+}
+
+function zoomCanvas(event: WheelEvent) {
+  if (!event.ctrlKey || !viewportElement.value) return
+  event.preventDefault()
+  event.stopPropagation()
+
+  const viewport = viewportElement.value
+  const bounds = viewport.getBoundingClientRect()
+  const pointerX = event.clientX - bounds.left
+  const pointerY = event.clientY - bounds.top
+  const previousScale = canvasZoom.value
+  const canvasPointX = (viewport.scrollLeft + pointerX) / previousScale
+  const canvasPointY = (viewport.scrollTop + pointerY) / previousScale
+  const change = Math.exp(-event.deltaY * MIN_ZOOM_STEP)
+  zoomScale.value = Math.max(
+    minimumZoom.value,
+    Math.min(minimumZoom.value * MAX_ZOOM_FACTOR, zoomScale.value * change),
+  )
+
+  void nextTick(() => {
+    viewport.scrollLeft = canvasPointX * canvasZoom.value - pointerX
+    viewport.scrollTop = canvasPointY * canvasZoom.value - pointerY
+    scheduleTileStateSave()
+  })
+}
+
+function scheduleTileStateSave() {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(persistTileState, 120)
+}
+
+function saveCanvasPan() {
+  scheduleTileStateSave()
+}
+
 function startCanvasResize(event: PointerEvent) {
   if (event.button !== 0) return
   const target = event.target instanceof Element ? event.target : null
@@ -212,7 +344,9 @@ function startCanvasResize(event: PointerEvent) {
     const split = sash.closest<HTMLElement>('.dv-split-view-container')
     if (!split) return
     const axis = split.classList.contains('dv-horizontal') ? 'width' : 'height'
-    const position = axis === 'width' ? event.clientX : event.clientY
+    const position = axis === 'width'
+      ? normalizeCanvasPointerCoordinate(event.clientX, 'width')
+      : normalizeCanvasPointerCoordinate(event.clientY, 'height')
     activeCanvasResize.value = {
       pointerId: event.pointerId,
       axis,
@@ -220,12 +354,11 @@ function startCanvasResize(event: PointerEvent) {
       lastPosition: position,
       lastClientX: event.clientX,
       lastClientY: event.clientY,
-      startSize: axis === 'width'
-        ? canvasElement.value?.getBoundingClientRect().width ?? 0
-        : canvasElement.value?.getBoundingClientRect().height ?? 0,
+      startSize: axis === 'width' ? canvasWidth.value : canvasHeight.value,
       target: sash,
       mode: 'sash',
     }
+    normalizeSashPointerEvent(event)
     window.addEventListener('pointermove', resizeCanvas, true)
     window.addEventListener('pointerup', finishCanvasResize)
     window.addEventListener('pointercancel', finishCanvasResize)
@@ -249,7 +382,7 @@ function startCanvasResize(event: PointerEvent) {
     lastPosition: position,
     lastClientX: event.clientX,
     lastClientY: event.clientY,
-    startSize: axis === 'width' ? canvas.width : canvas.height,
+    startSize: (axis === 'width' ? canvas.width : canvas.height) / canvasZoom.value,
     target: panel,
     mode: 'border',
   }
@@ -285,28 +418,50 @@ function updateResizeCursor(event: PointerEvent) {
   panel.style.cursor = edge === 'width' ? 'ew-resize' : edge === 'height' ? 'ns-resize' : ''
 }
 
+function normalizeCanvasPointerCoordinate(position: number, axis: 'width' | 'height') {
+  const canvasBounds = canvasElement.value?.getBoundingClientRect()
+  if (!canvasBounds) return position
+  const origin = axis === 'width' ? canvasBounds.left : canvasBounds.top
+  return origin + (position - origin) / canvasZoom.value
+}
+
+function normalizeSashPointerEvent(event: PointerEvent) {
+  if (canvasZoom.value === 1) return
+  const clientX = normalizeCanvasPointerCoordinate(event.clientX, 'width')
+  const clientY = normalizeCanvasPointerCoordinate(event.clientY, 'height')
+  Object.defineProperty(event, 'clientX', { configurable: true, value: clientX })
+  Object.defineProperty(event, 'clientY', { configurable: true, value: clientY })
+}
+
+function normalizeSashPointerMove(event: PointerEvent) {
+  const resize = activeCanvasResize.value
+  if (!resize || resize.mode !== 'sash' || resize.pointerId !== event.pointerId) return
+  resize.lastClientX = event.clientX
+  resize.lastClientY = event.clientY
+  normalizeSashPointerEvent(event)
+}
+
 function resizableOuterEdge(panel: HTMLElement, x: number, y: number): 'width' | 'height' | undefined {
   const panelBounds = panel.getBoundingClientRect()
   const canvasBounds = canvasElement.value?.getBoundingClientRect()
   if (!canvasBounds) return undefined
-  const extendsToRightEdge = panelBounds.right >= canvasBounds.right - OUTER_EDGE_ALIGNMENT_TOLERANCE
-  const extendsToBottomEdge = panelBounds.bottom >= canvasBounds.bottom - OUTER_EDGE_ALIGNMENT_TOLERANCE
+  const scale = canvasZoom.value
+  const extendsToRightEdge = panelBounds.right >= canvasBounds.right - OUTER_EDGE_ALIGNMENT_TOLERANCE * scale
+  const extendsToBottomEdge = panelBounds.bottom >= canvasBounds.bottom - OUTER_EDGE_ALIGNMENT_TOLERANCE * scale
   const nearRight = extendsToRightEdge
-    && x >= panelBounds.right - BORDER_RESIZE_HIT_SIZE
+    && x >= panelBounds.right - BORDER_RESIZE_HIT_SIZE * scale
     && x <= panelBounds.right + 2
   const nearBottom = extendsToBottomEdge
-    && y >= panelBounds.bottom - BORDER_RESIZE_HIT_SIZE
+    && y >= panelBounds.bottom - BORDER_RESIZE_HIT_SIZE * scale
     && y <= panelBounds.bottom + 2
   return nearRight ? 'width' : nearBottom ? 'height' : undefined
 }
 
 function setManualCanvasDimension(axis: 'width' | 'height', size: number) {
-  const viewport = viewportElement.value
-  if (!viewport) return
   if (axis === 'width') {
-    manualCanvasWidth.value = size > viewport.clientWidth ? Math.round(size) : 0
+    manualCanvasWidth.value = size > minimumCanvasWidth.value ? Math.round(size) : 0
   } else {
-    manualCanvasHeight.value = size > viewport.clientHeight ? Math.round(size) : 0
+    manualCanvasHeight.value = size > minimumCanvasHeight.value ? Math.round(size) : 0
   }
 }
 
@@ -315,21 +470,22 @@ function resizeCanvas(event: PointerEvent) {
   if (!resize || resize.pointerId !== event.pointerId) return
   const position = resize.axis === 'width' ? event.clientX : event.clientY
   resize.lastPosition = position
-  resize.lastClientX = event.clientX
-  resize.lastClientY = event.clientY
+  if (resize.mode === 'border') {
+    resize.lastClientX = event.clientX
+    resize.lastClientY = event.clientY
+  }
   if (resize.mode === 'border') {
     event.preventDefault()
-    setManualCanvasDimension(resize.axis, resize.startSize + position - resize.startPosition)
+    setManualCanvasDimension(resize.axis, resize.startSize + (position - resize.startPosition) / canvasZoom.value)
   } else {
     const sashBounds = resize.target.getBoundingClientRect()
-    const sashPosition = resize.axis === 'width'
+    const sashScreenPosition = resize.axis === 'width'
       ? sashBounds.left + sashBounds.width / 2
       : sashBounds.top + sashBounds.height / 2
+    const sashPosition = normalizeCanvasPointerCoordinate(sashScreenPosition, resize.axis)
     const outwardDelta = position - sashPosition
     if (resize.target.classList.contains('dv-maximum') && outwardDelta > 0) {
-      const currentSize = resize.axis === 'width'
-        ? canvasElement.value?.getBoundingClientRect().width ?? resize.startSize
-        : canvasElement.value?.getBoundingClientRect().height ?? resize.startSize
+      const currentSize = resize.axis === 'width' ? canvasWidth.value : canvasHeight.value
       setManualCanvasDimension(resize.axis, currentSize + outwardDelta)
     }
   }
@@ -353,8 +509,8 @@ function expandCanvasAtViewportEdge() {
   const sashAtLimit = resize.mode !== 'sash' || resize.target.classList.contains('dv-maximum')
   if (!nearWindowEdge || !sashAtLimit) return
 
-  const size = resize.axis === 'width' ? canvas.getBoundingClientRect().width : canvas.getBoundingClientRect().height
-  setManualCanvasDimension(resize.axis, size + 20)
+  const size = resize.axis === 'width' ? canvasWidth.value : canvasHeight.value
+  setManualCanvasDimension(resize.axis, size + 20 / canvasZoom.value)
 }
 
 function finishCanvasResize(event: PointerEvent) {
@@ -416,6 +572,12 @@ function persistTileState() {
         height: manualCanvasHeight.value || undefined,
       },
     } : {}),
+    view: {
+      zoomScale: zoomScale.value,
+      zoomScaleVersion: 2,
+      panX: viewportElement.value ? viewportElement.value.scrollLeft / canvasZoom.value : 0,
+      panY: viewportElement.value ? viewportElement.value.scrollTop / canvasZoom.value : 0,
+    },
   } as TileLayoutState : null
   workspaceStore.setDashboardTileState(dashboardTabId.value, state)
 }
@@ -501,25 +663,31 @@ function disablePanel(panelId: string) {
     <div
       ref="viewportElement"
       class="dashboard-viewport"
-      :style="{
-        '--dashboard-min-width': `${minimumCanvasWidth}px`,
-        '--dashboard-min-height': `${minimumCanvasHeight}px`,
-        '--dashboard-user-width': `${manualCanvasWidth}px`,
-        '--dashboard-user-height': `${manualCanvasHeight}px`,
-      }"
+      @wheel="zoomCanvas"
+      @scroll="saveCanvasPan"
     >
       <div
-        ref="canvasElement"
-        class="dashboard-canvas"
-        @pointerdown.capture="startCanvasResize"
-        @pointermove.capture="updateResizeCursor"
+        class="dashboard-canvas-stage"
+        :style="{ width: `${canvasStageWidth}px`, height: `${canvasStageHeight}px` }"
       >
-        <GridviewVue
-          class="tile-grid"
-          :orientation="Orientation.VERTICAL"
-          :components="tileComponents"
-          @ready="onGridReady"
-        />
+        <div
+          ref="canvasElement"
+          class="dashboard-canvas"
+          :style="{
+            width: `${canvasWidth}px`,
+            height: `${canvasHeight}px`,
+            transform: `scale(${canvasZoom})`,
+          }"
+          @pointerdown.capture="startCanvasResize"
+          @pointermove.capture="updateResizeCursor"
+        >
+          <GridviewVue
+            class="tile-grid"
+            :orientation="Orientation.VERTICAL"
+            :components="tileComponents"
+            @ready="onGridReady"
+          />
+        </div>
       </div>
     </div>
     <input ref="importInput" class="hidden" type="file" accept=".json,application/json" @change="importWorkspace">
@@ -560,9 +728,12 @@ function disablePanel(panelId: string) {
 }
 .dashboard-viewport::-webkit-scrollbar-thumb:hover { background: var(--color-accent); }
 .dashboard-viewport::-webkit-scrollbar-corner { background: transparent; }
+.dashboard-canvas-stage { position: relative; }
 .dashboard-canvas {
-  width: max(100%, var(--dashboard-min-width, 0px), var(--dashboard-user-width, 0px));
-  height: max(100%, var(--dashboard-min-height, 0px), var(--dashboard-user-height, 0px));
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
 }
 .tile-grid { width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .dashboard-tiles-container[data-canvas-resize-hover="width"]::before,
