@@ -47,7 +47,6 @@ const activeCanvasResize = ref<{
   lastPosition: number
   lastClientX: number
   lastClientY: number
-  startSize: number
   target: HTMLElement
   mode: 'border' | 'sash'
 } | null>(null)
@@ -520,7 +519,6 @@ function startCanvasResize(event: PointerEvent) {
       lastPosition: position,
       lastClientX: event.clientX,
       lastClientY: event.clientY,
-      startSize: axis === 'width' ? canvasWidth.value : canvasHeight.value,
       target: sash,
       mode: 'sash',
     }
@@ -548,7 +546,6 @@ function startCanvasResize(event: PointerEvent) {
     lastPosition: position,
     lastClientX: event.clientX,
     lastClientY: event.clientY,
-    startSize: (axis === 'width' ? canvas.width : canvas.height) / canvasZoom.value,
     target: panel,
     mode: 'border',
   }
@@ -635,6 +632,7 @@ function resizeCanvas(event: PointerEvent) {
   const resize = activeCanvasResize.value
   if (!resize || resize.pointerId !== event.pointerId) return
   const position = resize.axis === 'width' ? event.clientX : event.clientY
+  const delta = position - resize.lastPosition
   resize.lastPosition = position
   if (resize.mode === 'border') {
     resize.lastClientX = event.clientX
@@ -642,7 +640,8 @@ function resizeCanvas(event: PointerEvent) {
   }
   if (resize.mode === 'border') {
     event.preventDefault()
-    setManualCanvasDimension(resize.axis, resize.startSize + (position - resize.startPosition) / canvasZoom.value)
+    const currentSize = resize.axis === 'width' ? canvasWidth.value : canvasHeight.value
+    setManualCanvasDimension(resize.axis, currentSize + delta / canvasZoom.value)
   } else {
     const sashBounds = resize.target.getBoundingClientRect()
     const sashScreenPosition = resize.axis === 'width'
