@@ -274,6 +274,7 @@ function disablePanel(tabId: string) {
   --dv-inactivegroup-visiblepanel-tab-color: var(--color-text);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--color-text-muted);
   --dv-tab-divider-color: var(--color-border);
+  --dv-separator-border: var(--color-border);
   --dv-tabs-container-scrollbar-color: var(--color-border);
   --dv-icon-hover-background-color: var(--color-hover);
   --dv-edge-dock-indicator-color: var(--color-accent);
@@ -281,19 +282,27 @@ function disablePanel(tabId: string) {
   --dv-drag-over-border: 1px solid var(--color-accent);
   --dv-tabs-and-actions-container-height: 34px;
   --dv-tab-margin: 2px 2px 0;
-  --dv-tab-border-radius: 5px 5px 0 0;
+  --dv-tab-border-radius: 0;
   --dv-border-radius: 6px;
 }
 :global(.workspace-page .dv-tabs-and-actions-container) {
   box-sizing: border-box;
-  border-bottom: 1px solid var(--color-border);
+  border: 2px solid var(--color-border);
+  border-left: 4px;
+  border-right: 0;
   background: var(--color-panel);
+}
+:global(.workspace-page .dv-split-view-container.dv-horizontal.dv-separator-border > .dv-view-container > .dv-view:not(:first-child)::before) {
+  width: 4px;
+}
+:global(.workspace-page .dv-split-view-container.dv-vertical.dv-separator-border > .dv-view-container > .dv-view:not(:first-child)::before) {
+  height: 4px;
 }
 :global(.workspace-page .dv-tabs-container) { gap: 2px; padding: 0 0 0 7px; }
 :global(.workspace-page .dv-tab) {
   border: 1px solid transparent;
   border-bottom: 0;
-  border-radius: 5px 5px 0 0;
+  border-radius: 0;
   color: var(--color-text-muted);
   transition: background-color 120ms ease, color 120ms ease;
 }

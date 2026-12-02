@@ -270,19 +270,23 @@ function showDropPreview(target: HTMLElement, direction: Direction) {
 .tile-panel {
   position: relative;
   display: flex;
-  width: 100%;
-  height: 100%;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
   min-width: 0;
   min-height: 0;
+  margin: 2px;
   flex-direction: column;
   isolation: isolate;
   overflow: hidden;
-  background: transparent;
+  border: 2px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-panel);
 }
 .tile-panel--maximized {
   position: fixed;
   z-index: 120;
   inset: calc(var(--navbar-height) + 50px) 18px 18px;
+  margin: 0;
   width: auto;
   height: auto;
   box-shadow: 0 12px 50px rgb(0 0 0 / 55%);
