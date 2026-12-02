@@ -90,6 +90,18 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Hide all Gridview split marks while retaining the sash hit areas for resizing. */
+.dashboard-tiles-container .dv-grid-view .dv-sash {
+  opacity: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.dashboard-tiles-container .dv-grid-view .dv-split-view-container .dv-view:not(:first-child)::before {
+  display: none !important;
+  content: none !important;
+}
+
 h1,
 h2,
 h3,

@@ -861,6 +861,7 @@ function disablePanel(panelId: string) {
           <GridviewVue
             class="tile-grid"
             :orientation="Orientation.VERTICAL"
+            :hide-borders="true"
             :components="tileComponents"
             @ready="onGridReady"
           />
@@ -892,7 +893,7 @@ function disablePanel(panelId: string) {
 </template>
 
 <style scoped>
-.dashboard-tiles-container { position: relative; display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; flex-direction: column; }
+.dashboard-tiles-container { position: relative; display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; flex-direction: column; background: var(--color-bg); }
 .dashboard-panel-host { position: absolute; z-index: 5; inset: 0; pointer-events: none; }
 .dashboard-panel-host :deep(.error-content) { pointer-events: none; }
 .dashboard-panel-host :deep(.error-card) { pointer-events: auto; }
@@ -991,6 +992,7 @@ function disablePanel(panelId: string) {
 .canvas-edge-placement__target--left { left: 0; }
 .canvas-edge-placement__target--right { right: 0; }
 .tile-grid { width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.tile-grid :deep(.dv-view) { padding: 4px; }
 .dashboard-tiles-container[data-canvas-resize-hover="width"]::before,
 .dashboard-tiles-container[data-canvas-resize-hover="height"]::before {
   position: absolute;

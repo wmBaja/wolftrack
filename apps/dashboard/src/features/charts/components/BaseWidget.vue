@@ -237,20 +237,19 @@ defineExpose({ handleRefresh, startEditTitle, setLoading, toggleConfig })
 <style scoped>
 .base-widget {
   background: var(--color-panel);
-  border: 1px solid var(--color-border);
+  border: 0;
   border-radius: 8px;
   display: flex;
   flex-direction: column;
   height: 100%;
   overflow: hidden;
   position: relative;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
-  transition: border-color 0.2s, box-shadow 0.2s;
+  box-shadow: none;
+  transition: box-shadow 0.2s;
 }
 
 .base-widget:hover {
-  border-color: rgba(59, 130, 246, 0.5);
-  box-shadow: 0 2px 6px rgba(59, 130, 246, 0.12);
+  box-shadow: none;
 }
 
 .base-widget--editing {

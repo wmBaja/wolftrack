@@ -277,9 +277,7 @@ function showDropPreview(target: HTMLElement, direction: Direction) {
   flex-direction: column;
   isolation: isolate;
   overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: var(--color-panel);
+  background: transparent;
 }
 .tile-panel--maximized {
   position: fixed;
