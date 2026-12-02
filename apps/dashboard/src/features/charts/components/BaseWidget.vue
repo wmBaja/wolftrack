@@ -1,6 +1,6 @@
 <!-- Shared widget frame used by the charts feature. -->
 <script setup lang="ts">
-import { ref, computed, h } from 'vue'
+import { ref, computed, h, inject, type Ref } from 'vue'
 import { useWidgetStore } from '@/core/stores/widgetStore'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
 import { useDbcStore } from '@/core/stores/dbcStore'
@@ -21,6 +21,8 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   refresh: []
 }>()
+const isMaximized = inject<Ref<boolean> | undefined>('wolftrack-widget-maximized', undefined)
+const toggleMaximized = inject<(() => void) | undefined>('wolftrack-toggle-widget-maximized', undefined)
 
 const store = useWidgetStore()
 const workspaceStore = useWorkspaceStore()
@@ -100,6 +102,12 @@ function handleContextMenu(event: MouseEvent) {
   event.stopPropagation()
 
   const menuItems: MenuOptions['items'] = [
+    ...(toggleMaximized ? [{
+      label: isMaximized?.value ? 'Restore' : 'Maximize',
+      icon: h('span', isMaximized?.value ? '↙' : '↗'),
+      onClick: toggleMaximized,
+      divided: true,
+    }] : []),
     {
       label: isConfiguring.value ? 'Close Config' : 'Configure Signals',
       icon: h('span', '⚙️'),
@@ -194,6 +202,16 @@ defineExpose({ handleRefresh, startEditTitle, setLoading, toggleConfig })
       </div>
       <div class="base-widget__header-actions">
         <slot name="header-actions"></slot>
+        <button
+          v-if="toggleMaximized"
+          class="base-widget__maximize"
+          type="button"
+          :aria-label="isMaximized ? 'Restore widget' : 'Maximize widget'"
+          :title="isMaximized ? 'Restore' : 'Maximize'"
+          @click.stop="toggleMaximized"
+        >
+          {{ isMaximized ? '↙' : '↗' }}
+        </button>
       </div>
     </header>
 
@@ -284,7 +302,29 @@ defineExpose({ handleRefresh, startEditTitle, setLoading, toggleConfig })
 .base-widget__header-actions {
   display: flex;
   align-items: center;
+  gap: 4px;
   flex-shrink: 0;
+}
+
+.base-widget__maximize {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.base-widget__maximize:hover,
+.base-widget__maximize:focus-visible {
+  background: var(--color-border);
+  color: var(--color-text);
 }
 
 .base-widget__icon {

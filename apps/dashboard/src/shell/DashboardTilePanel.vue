@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, inject, onBeforeUnmount, ref, type Component, type ComputedRef } from 'vue'
+import { computed, h, inject, onBeforeUnmount, onMounted, provide, ref, type Component, type ComputedRef } from 'vue'
 import type { Direction, GridviewPanelApi } from 'dockview-vue'
 import ContextMenu from '@imengyu/vue3-context-menu'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
@@ -33,6 +33,9 @@ const repositionPanel = inject<(sourceId: string, targetId: string, direction: D
   'wolftrack-reposition-panel',
 )
 const maximized = ref(false)
+const toggleMaximized = () => { maximized.value = !maximized.value }
+provide('wolftrack-widget-maximized', maximized)
+provide('wolftrack-toggle-widget-maximized', toggleMaximized)
 const widget = computed(() => widgetStore.getWidgetById(props.params.widgetId))
 const pendingPlacement = inject<ComputedRef<PendingWidgetPlacement | null>>('wolftrack-pending-widget-placement')
 const placePendingWidget = inject<(placement: WidgetPlacement) => void>('wolftrack-place-pending-widget')
@@ -44,7 +47,16 @@ const otherDashboards = computed(() => workspaceStore.tabs.filter(
   (tab) => tab.kind === 'dashboard' && tab.id !== props.params.tabId,
 ))
 
+function handleMaximizeKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !maximized.value) return
+  event.preventDefault()
+  toggleMaximized()
+}
+
+onMounted(() => window.addEventListener('keydown', handleMaximizeKeydown))
+
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleMaximizeKeydown)
   if (pointerTileDrag?.sourceId !== props.params.widgetId) return
   window.removeEventListener('pointermove', moveTilePointer)
   window.removeEventListener('pointerup', finishTilePointer)
@@ -69,7 +81,7 @@ function showWidgetMenu(event: MouseEvent) {
     theme: 'mac dark',
     zIndex: 1000,
     items: [
-      { label: maximized.value ? 'Restore' : 'Maximize', icon: h('span', maximized.value ? '↙' : '↗'), onClick: () => { maximized.value = !maximized.value } },
+      { label: maximized.value ? 'Restore' : 'Maximize', icon: h('span', maximized.value ? '↙' : '↗'), onClick: toggleMaximized },
       { label: 'Replace…', icon: h('span', '🔄'), children: availableWidgets.value.map((entry) => ({ label: entry.title, onClick: () => replaceWidget(entry.type, entry.title) })) },
       ...(otherDashboards.value.length ? [{
         label: 'Move to dashboard…',
