@@ -24,6 +24,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const loaded = ref(false)
   const popoutsEnabled = ref(false)
   const popoutUrl = ref('')
+  const recentlyClosedTabs: WorkspaceTab[] = []
+  let replacementTabId: string | undefined
   let saveTimer: ReturnType<typeof setTimeout> | undefined
 
   const tabs = computed(() => document.value.tabs)
@@ -175,18 +177,42 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function removeTab(tabId: string) {
     const index = tabs.value.findIndex(tab => tab.id === tabId)
     if (index < 0) return
-    if (tabs.value.length <= 1) {
+    const wasOnlyTab = tabs.value.length === 1
+    const [removedTab] = document.value.tabs.splice(index, 1)
+    if (removedTab) {
+      recentlyClosedTabs.push(removedTab)
+      if (recentlyClosedTabs.length > 10) recentlyClosedTabs.shift()
+    }
+    if (wasOnlyTab) {
       const replacement = createDashboardTab('Dashboard 1')
       document.value.tabs = [replacement]
       document.value.activeTabId = replacement.id
+      replacementTabId = replacement.id
       return
     }
 
-    document.value.tabs.splice(index, 1)
     if (document.value.activeTabId === tabId) {
       const nextTab = document.value.tabs[Math.min(index, document.value.tabs.length - 1)]
       if (nextTab) document.value.activeTabId = nextTab.id
     }
+  }
+
+  function restoreClosedTab() {
+    while (recentlyClosedTabs.length > 0) {
+      const tab = recentlyClosedTabs.pop()!
+      if (tabs.value.some((item) => item.id === tab.id)) continue
+
+      const replacementIndex = document.value.tabs.findIndex((item) => item.id === replacementTabId)
+      if (replacementIndex >= 0 && document.value.tabs.length === 1) {
+        document.value.tabs.splice(replacementIndex, 1, tab)
+      } else {
+        document.value.tabs.push(tab)
+      }
+      replacementTabId = undefined
+      document.value.activeTabId = tab.id
+      return tab
+    }
+    return undefined
   }
 
   function updateViewState(tabId: string, state: Record<string, unknown>) {
@@ -198,6 +224,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const imported = parseWorkspaceImport(value)
     if (!imported) return false
     if (imported.kind === 'workspace') {
+      recentlyClosedTabs.length = 0
+      replacementTabId = undefined
       document.value = imported.document
       return true
     }
@@ -253,6 +281,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     renameTab,
     reorderTabs,
     removeTab,
+    restoreClosedTab,
     updateViewState,
     importValue,
     importWorkspaceFile,

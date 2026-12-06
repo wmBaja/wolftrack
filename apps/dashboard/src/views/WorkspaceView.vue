@@ -24,13 +24,38 @@ function flushWorkspaceOnPageHide() {
   void workspaceStore.flush()
 }
 
+function handleWorkspaceShortcuts(event: KeyboardEvent) {
+  if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.repeat || event.defaultPrevented) return
+
+  const key = event.key.toLowerCase()
+  if (key === 't' && event.shiftKey) {
+    event.preventDefault()
+    const tab = workspaceStore.restoreClosedTab()
+    if (tab) void nextTick(syncPanels)
+    return
+  }
+
+  if (key === 't' && !event.shiftKey) {
+    event.preventDefault()
+    void createDashboard()
+  } else if (key === 'w' && !event.shiftKey) {
+    event.preventDefault()
+    const activeTab = workspaceStore.activeTab
+    if (!activeTab) return
+    workspaceStore.removeTab(activeTab.id)
+    void nextTick(syncPanels)
+  }
+}
+
 onMounted(async () => {
   window.addEventListener('pagehide', flushWorkspaceOnPageHide)
+  window.addEventListener('keydown', handleWorkspaceShortcuts)
   await workspaceStore.load()
 })
 onBeforeUnmount(() => {
   disposables.forEach((disposable) => disposable.dispose())
   window.removeEventListener('pagehide', flushWorkspaceOnPageHide)
+  window.removeEventListener('keydown', handleWorkspaceShortcuts)
   void workspaceStore.flush()
 })
 
