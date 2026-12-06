@@ -321,7 +321,7 @@ function disablePanel(tabId: string) {
   width: 4px;
 }
 :global(.workspace-page .dv-split-view-container.dv-vertical.dv-separator-border > .dv-view-container > .dv-view:not(:first-child)::before) {
-  height: 4px;
+  height: 3px;
 }
 :global(.workspace-page .dv-tabs-container) { gap: 2px; padding: 0 0 0 7px; }
 :global(.workspace-page .dv-tab) {
