@@ -2,11 +2,15 @@
 import { h, nextTick, onBeforeUnmount, ref } from 'vue'
 import type { DockviewPanelApi } from 'dockview-vue'
 import ContextMenu from '@imengyu/vue3-context-menu'
+import { confirmDialog } from '@/core/dialog'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
+import { useWidgetStore } from '@/core/stores/widgetStore'
 
 const props = defineProps<{ api: DockviewPanelApi }>()
 const emit = defineEmits<{ importWorkspace: [] }>()
 const workspaceStore = useWorkspaceStore()
+const widgetStore = useWidgetStore()
+const isDashboardTab = () => Boolean(workspaceStore.getDashboardTab(props.api.id))
 const editing = ref(false)
 const title = ref(props.api.title ?? '')
 const titleInput = ref<HTMLInputElement>()
@@ -36,6 +40,15 @@ function cancelRename() {
   editing.value = false
 }
 
+async function clearAllWidgets() {
+  const ok = await confirmDialog(
+    'Delete All Widgets',
+    'Are you sure you want to delete all widgets in this dashboard?',
+    { confirmText: 'Delete', danger: true },
+  )
+  if (ok) widgetStore.clearAll(props.api.id)
+}
+
 function showContextMenu(event: MouseEvent) {
   event.preventDefault()
   event.stopPropagation()
@@ -47,6 +60,10 @@ function showContextMenu(event: MouseEvent) {
     items: [
       { label: 'Rename', icon: h('span', '✏️'), onClick: () => void startRename() },
       { label: 'Close tab', icon: h('span', '✕'), onClick: () => props.api.close() },
+      ...(isDashboardTab() ? [
+        { divided: true as const },
+        { label: 'Clear All Widgets', icon: h('span', '🗑️'), customClass: 'context-menu-danger', onClick: clearAllWidgets },
+      ] : []),
       { divided: true },
       { label: 'Export Workspace', icon: h('span', '📤'), onClick: () => workspaceStore.exportWorkspace() },
       { label: 'Import Workspace', icon: h('span', '📥'), onClick: () => emit('importWorkspace') },

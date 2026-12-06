@@ -22,6 +22,7 @@ const LEGACY_WIDGETS_BACKUP_KEY = 'dashboard-widgets-migrated-v1'
 export const useWorkspaceStore = defineStore('workspace', () => {
   const document = ref<WorkspaceDocument>(createWorkspaceDocument())
   const loaded = ref(false)
+  const importRevision = ref(0)
   const popoutsEnabled = ref(false)
   const popoutUrl = ref('')
   const recentlyClosedTabs: WorkspaceTab[] = []
@@ -227,6 +228,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       recentlyClosedTabs.length = 0
       replacementTabId = undefined
       document.value = imported.document
+      importRevision.value += 1
       return true
     }
 
@@ -262,6 +264,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   return {
     document,
     loaded,
+    importRevision,
     popoutsEnabled,
     popoutUrl,
     tabs,

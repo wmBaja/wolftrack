@@ -5,15 +5,13 @@ import type { GridviewReadyEvent, VueComponent } from 'dockview-vue'
 import type { Direction, GridviewApi } from 'dockview-vue'
 import 'dockview-vue/dist/styles/dockview.css'
 import ContextMenu from '@imengyu/vue3-context-menu'
-import { confirmDialog } from '@/core/dialog'
 import { useWidgetStore } from '@/core/stores/widgetStore'
 import type { WidgetPlacement } from '@/core/stores/widgetStore'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
-import { commands, panels } from '@/shell/registries'
+import { panels } from '@/shell/registries'
 import DashboardTilePanel from '@/shell/DashboardTilePanel.vue'
 import PluginErrorBoundary from '@/shell/PluginErrorBoundary.vue'
 import type { TileLayoutState } from '@/core/workspace'
-import { commandsForTab } from '@/shell/contextCommands'
 
 const props = defineProps<{ tabId?: string }>()
 const workspaceStore = useWorkspaceStore()
@@ -23,7 +21,6 @@ const dashboard = computed(() => workspaceStore.getDashboardTab(dashboardTabId.v
 const dashboardWidgets = computed(() => dashboard.value?.layout.widgets ?? [])
 const pendingPlacement = computed(() => widgetStore.pendingPlacement)
 const isPlacementMode = computed(() => pendingPlacement.value?.tabId === dashboardTabId.value)
-const dashboardCommands = computed(() => commandsForTab(commands.entries.value, dashboard.value, true))
 const dashboardPanels = computed(() => panels.entries.value
   .filter((panel) => panel.location === 'dashboard')
   .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)))
@@ -765,12 +762,6 @@ function handleDashboardContextMenu(event: MouseEvent) {
     theme: 'mac dark',
     zIndex: 1000,
     items: [
-      ...dashboardCommands.value.map((command) => ({
-        label: command.title,
-        icon: h('span', command.icon ?? ''),
-        onClick: () => command.run({ tabId: dashboardTabId.value }),
-      })),
-      { divided: true },
       {
         label: 'Export Workspace',
         icon: h('span', '📤'),
@@ -781,23 +772,8 @@ function handleDashboardContextMenu(event: MouseEvent) {
         icon: h('span', '📥'),
         onClick: requestImportWorkspace,
       },
-      {
-        label: 'Clear All Widgets',
-        icon: h('span', '🗑️'),
-        customClass: 'context-menu-danger',
-        onClick: clearDashboard,
-      },
     ],
   })
-}
-
-async function clearDashboard() {
-  const ok = await confirmDialog(
-    'Delete All Widgets',
-    'Are you sure you want to delete all widgets in this dashboard?',
-    { confirmText: 'Delete', danger: true },
-  )
-  if (ok) widgetStore.clearAll(dashboardTabId.value)
 }
 
 function requestImportWorkspace() {

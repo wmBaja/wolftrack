@@ -18,6 +18,7 @@ const importInput = ref<HTMLInputElement>()
 const availableViews = computed(() => [...views.entries.value].sort((a, b) => a.title.localeCompare(b.title)))
 let syncingPanels = false
 let restoredDockview = false
+let restoredImportRevision = 0
 const disposables: Array<{ dispose: () => void }> = []
 
 function flushWorkspaceOnPageHide() {
@@ -61,9 +62,21 @@ onBeforeUnmount(() => {
 
 watch(
   () => workspaceStore.tabs.map((tab) => `${tab.id}:${tab.title}`).join('|'),
-  () => { void nextTick(syncPanels) },
+  () => {
+    void nextTick(() => {
+      if (workspaceStore.importRevision > restoredImportRevision) return
+      syncPanels()
+    })
+  },
 )
 watch(() => workspaceStore.loaded, () => restoreDockview())
+watch(() => workspaceStore.importRevision, (revision) => {
+  if (revision <= restoredImportRevision) return
+  void nextTick(() => {
+    restoreImportedDockview()
+    restoredImportRevision = revision
+  })
+})
 
 function onDockviewReady({ api }: DockviewReadyEvent) {
   dockApi.value = api
@@ -102,6 +115,26 @@ function restoreDockview() {
   saveDockviewLayout()
 }
 
+function restoreImportedDockview() {
+  const api = dockApi.value
+  if (!api || !workspaceStore.loaded) return
+
+  syncingPanels = true
+  try {
+    api.clear()
+    const layout = workspaceStore.document.dockviewLayout
+    if (layout) api.fromJSON(layout as unknown as Parameters<typeof api.fromJSON>[0])
+  } catch (error) {
+    console.warn('Failed to restore imported Dockview layout; rebuilding tabs:', error)
+    api.clear()
+  } finally {
+    syncingPanels = false
+  }
+
+  syncPanels()
+  saveDockviewLayout()
+}
+
 function syncPanels() {
   const api = dockApi.value
   if (!api || !workspaceStore.loaded) return
@@ -112,13 +145,15 @@ function syncPanels() {
     for (const panel of [...api.panels]) {
       if (!tabIds.has(panel.id)) api.removePanel(panel)
     }
+    const activePanel = api.panels.find((panel) => panel.id === workspaceStore.document.activeTabId)
+    let fallbackGroup = activePanel?.api.group ?? api.groups[0]
 
     for (const tab of workspaceStore.tabs) {
       const existing = api.panels.find((panel) => panel.id === tab.id)
       if (existing) {
         existing.api.setTitle(tab.title)
       } else {
-        api.addPanel({
+        const added = api.addPanel({
           id: tab.id,
           component: tab.kind === 'dashboard' ? 'dashboard-panel' : 'view-panel',
           title: tab.title,
@@ -126,6 +161,10 @@ function syncPanels() {
           renderer: 'onlyWhenVisible',
           inactive: true,
         })
+        fallbackGroup ??= added.api.group
+        if (added.api.group.id !== fallbackGroup.id) {
+          added.api.moveTo({ group: fallbackGroup, index: fallbackGroup.panels.length, skipSetActive: true })
+        }
       }
     }
 
@@ -223,8 +262,6 @@ async function importWorkspace(event: Event) {
     window.alert('This file is not a valid workspace or legacy widget layout.')
     return
   }
-  await nextTick()
-  syncPanels()
 }
 
 function disablePanel(tabId: string) {
