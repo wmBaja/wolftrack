@@ -11,10 +11,14 @@ import PluginErrorBoundary from '@/shell/PluginErrorBoundary.vue'
 import WorkspaceDockviewTab from '@/shell/WorkspaceDockviewTab.vue'
 import WorkspaceViewPanel from '@/shell/WorkspaceViewPanel.vue'
 import { menuPositionBelow } from '@/shell/menuPosition'
+import { showDialog } from '@/core/dialog'
 
 const workspaceStore = useWorkspaceStore()
 const dockApi = shallowRef<DockviewReadyEvent['api']>()
 const importInput = ref<HTMLInputElement>()
+const showExportDialog = ref(false)
+const selectedExportTabIds = ref<string[]>([])
+const importMode = ref<'replace' | 'merge'>('merge')
 const availableViews = computed(() => [...views.entries.value].sort((a, b) => a.title.localeCompare(b.title)))
 let syncingPanels = false
 let restoredDockview = false
@@ -235,8 +239,8 @@ function showWorkspaceContextMenu(event: MouseEvent) {
     theme: 'mac dark',
     zIndex: 1000,
     items: [
-      { label: 'Export Workspace', icon: h('span', '📤'), onClick: () => workspaceStore.exportWorkspace() },
-      { label: 'Import Workspace', icon: h('span', '📥'), onClick: chooseImport },
+      { label: 'Export Tabs…', icon: h('span', '📤'), onClick: openExportDialog },
+      { label: 'Import Workspace…', icon: h('span', '📥'), onClick: () => void openImportDialog() },
     ],
   })
 }
@@ -248,7 +252,33 @@ function handleDockviewContextMenu(event: MouseEvent) {
   showWorkspaceContextMenu(event)
 }
 
-function chooseImport() {
+function openExportDialog() {
+  selectedExportTabIds.value = workspaceStore.tabs.map((tab) => tab.id)
+  showExportDialog.value = true
+}
+
+function exportSelectedTabs() {
+  workspaceStore.exportWorkspace(selectedExportTabIds.value)
+  showExportDialog.value = false
+}
+
+async function openImportDialog() {
+  const choice = await showDialog({
+    title: 'Import workspace',
+    body: 'Choose how to handle the tabs in the file.',
+    eyebrow: 'Workspace import',
+    className: 'workspace-import-dialog',
+    buttons: [
+      { id: 'cancel', text: 'Cancel' },
+      { id: 'replace', text: 'Replace workspace' },
+      { id: 'merge', text: 'Add tabs', primary: true },
+    ],
+  })
+  if (choice === 'replace' || choice === 'merge') chooseImport(choice)
+}
+
+function chooseImport(mode: 'replace' | 'merge') {
+  importMode.value = mode
   importInput.value?.click()
 }
 
@@ -256,8 +286,8 @@ async function importWorkspace(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file || !window.confirm('Replace the current workspace with this file?')) return
-  const imported = await workspaceStore.importWorkspaceFile(file)
+  if (!file) return
+  const imported = await workspaceStore.importWorkspaceFile(file, importMode.value)
   if (!imported) {
     window.alert('This file is not a valid workspace or legacy widget layout.')
     return
@@ -281,7 +311,11 @@ function disablePanel(tabId: string) {
         @ready="onDockviewReady"
       >
         <template #defaultTab="tabProps">
-          <WorkspaceDockviewTab :api="tabProps.api" @import-workspace="chooseImport" />
+          <WorkspaceDockviewTab
+            :api="tabProps.api"
+            @export-workspace="openExportDialog"
+            @import-workspace="openImportDialog"
+          />
         </template>
         <template #leftHeaderActions="{ group }">
           <button
@@ -306,6 +340,21 @@ function disablePanel(tabId: string) {
         </template>
       </DockviewVue>
       <input ref="importInput" class="hidden" type="file" accept=".json,application/json" @change="importWorkspace">
+    </div>
+    <div v-if="showExportDialog" class="workspace-dialog-backdrop" @click.self="showExportDialog = false">
+      <section class="workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="export-tabs-title">
+        <h2 id="export-tabs-title">Export tabs</h2>
+        <p>Select the tabs to include in the workspace file.</p>
+        <label v-for="tab in workspaceStore.tabs" :key="tab.id" class="workspace-tab-option">
+          <input v-model="selectedExportTabIds" type="checkbox" :value="tab.id">
+          <span>{{ tab.title }}</span>
+          <small>{{ tab.kind === 'dashboard' ? 'Dashboard' : 'View' }}</small>
+        </label>
+        <footer>
+          <button type="button" class="secondary-button" @click="showExportDialog = false">Cancel</button>
+          <button type="button" :disabled="selectedExportTabIds.length === 0" @click="exportSelectedTabs">Export {{ selectedExportTabIds.length }} tab{{ selectedExportTabIds.length === 1 ? '' : 's' }}</button>
+        </footer>
+      </section>
     </div>
   </main>
   <div v-else class="workspace-loading" role="status">Loading workspace…</div>
@@ -403,4 +452,33 @@ function disablePanel(tabId: string) {
 .workspace-tab-add:hover { background: var(--color-hover); }
 .workspace-tab-add:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .workspace-loading { display: grid; min-height: 40vh; place-items: center; color: var(--color-text-muted); }
+.workspace-dialog-backdrop {
+  position: fixed;
+  z-index: 2000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 55%);
+}
+.workspace-dialog {
+  width: min(440px, 100%);
+  max-height: min(80vh, 640px);
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-panel);
+  color: var(--color-text);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 35%);
+}
+.workspace-dialog h2 { margin: 0 0 8px; font-size: 18px; }
+.workspace-dialog p { margin: 0 0 16px; color: var(--color-text-muted); }
+.workspace-tab-option { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-top: 1px solid var(--color-border); cursor: pointer; }
+.workspace-tab-option span { flex: 1; }
+.workspace-tab-option small { color: var(--color-text-muted); }
+.workspace-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.workspace-dialog button { padding: 8px 12px; border: 1px solid var(--color-accent); border-radius: 5px; background: var(--color-accent); color: white; cursor: pointer; }
+.workspace-dialog button.secondary-button { border-color: var(--color-border); background: transparent; color: var(--color-text); }
+.workspace-dialog button:disabled { opacity: .5; cursor: not-allowed; }
 </style>

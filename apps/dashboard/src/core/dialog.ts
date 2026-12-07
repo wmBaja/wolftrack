@@ -11,6 +11,7 @@ export interface DialogOptions {
   title: string
   body: string
   buttons: DialogButton[]
+  className?: string
   danger?: boolean    // styles the eyebrow label
   eyebrow?: string    // optional override for the small label above the title
 }

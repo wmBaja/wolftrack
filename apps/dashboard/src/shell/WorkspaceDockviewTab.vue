@@ -7,7 +7,7 @@ import { useWorkspaceStore } from '@/core/stores/workspaceStore'
 import { useWidgetStore } from '@/core/stores/widgetStore'
 
 const props = defineProps<{ api: DockviewPanelApi }>()
-const emit = defineEmits<{ importWorkspace: [] }>()
+const emit = defineEmits<{ importWorkspace: []; exportWorkspace: [] }>()
 const workspaceStore = useWorkspaceStore()
 const widgetStore = useWidgetStore()
 const isDashboardTab = () => Boolean(workspaceStore.getDashboardTab(props.api.id))
@@ -65,7 +65,7 @@ function showContextMenu(event: MouseEvent) {
         { label: 'Clear All Widgets', icon: h('span', '🗑️'), customClass: 'context-menu-danger', onClick: clearAllWidgets },
       ] : []),
       { divided: true },
-      { label: 'Export Workspace', icon: h('span', '📤'), onClick: () => workspaceStore.exportWorkspace() },
+      { label: 'Export Tabs…', icon: h('span', '📤'), onClick: () => emit('exportWorkspace') },
       { label: 'Import Workspace', icon: h('span', '📥'), onClick: () => emit('importWorkspace') },
     ],
   })

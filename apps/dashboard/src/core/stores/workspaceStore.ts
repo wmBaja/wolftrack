@@ -221,14 +221,57 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (tab?.kind === 'view') tab.state = state
   }
 
-  function importValue(value: unknown) {
+  function importValue(value: unknown, mode: 'replace' | 'merge' = 'replace') {
     const imported = parseWorkspaceImport(value)
     if (!imported) return false
     if (imported.kind === 'workspace') {
       recentlyClosedTabs.length = 0
       replacementTabId = undefined
-      document.value = imported.document
-      importRevision.value += 1
+      let workspaceChanged = false
+      if (mode === 'replace') {
+        document.value = imported.document
+        workspaceChanged = true
+      } else {
+        const usedTabIds = new Set(tabs.value.map((tab) => tab.id))
+        const usedWidgetIds = new Set(tabs.value
+          .filter((tab) => tab.kind === 'dashboard')
+          .flatMap((tab) => tab.layout.widgets.map((widget) => String(widget.i))))
+        const importedTabs = imported.document.tabs.map((tab) => {
+          if (usedTabIds.has(tab.id)) return null
+          const nextTab = JSON.parse(JSON.stringify(tab)) as WorkspaceTab
+          usedTabIds.add(nextTab.id)
+          if (nextTab.kind === 'dashboard') {
+            let widgetIdsChanged = false
+            nextTab.layout.widgets = nextTab.layout.widgets.map((widget) => {
+              const widgetId = String(widget.i)
+              if (!usedWidgetIds.has(widgetId)) {
+                usedWidgetIds.add(widgetId)
+                return widget
+              }
+              widgetIdsChanged = true
+              let nextWidgetId = `widget-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`
+              while (usedWidgetIds.has(nextWidgetId)) {
+                nextWidgetId = `widget-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`
+              }
+              usedWidgetIds.add(nextWidgetId)
+              return { ...widget, i: nextWidgetId }
+            })
+            // Tile layouts refer to widget IDs. Rebuild the layout if a collision required new IDs.
+            if (widgetIdsChanged) nextTab.layout.state = null
+          }
+          return nextTab
+        }).filter((tab): tab is WorkspaceTab => tab !== null)
+        if (importedTabs.length > 0) {
+          document.value.tabs.push(...importedTabs)
+          if (importedTabs.some((tab) => tab.id === imported.document.activeTabId)) {
+            document.value.activeTabId = imported.document.activeTabId
+          }
+          // Imported dock layouts refer to the source tab IDs. Rebuild the combined tab strip.
+          document.value.dockviewLayout = null
+          workspaceChanged = true
+        }
+      }
+      if (workspaceChanged) importRevision.value += 1
       return true
     }
 
@@ -239,8 +282,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return true
   }
 
-  function exportWorkspace() {
-    const content = JSON.stringify(document.value, null, 2)
+  function exportWorkspace(tabIds: string[] = tabs.value.map((tab) => tab.id)) {
+    const selectedTabs = tabs.value.filter((tab) => tabIds.includes(tab.id))
+    if (selectedTabs.length === 0) return
+    const content = JSON.stringify({
+      ...document.value,
+      activeTabId: selectedTabs.some((tab) => tab.id === document.value.activeTabId)
+        ? document.value.activeTabId
+        : selectedTabs[0]!.id,
+      tabs: selectedTabs,
+      // The saved Dockview layout may include tabs outside this export selection.
+      dockviewLayout: selectedTabs.length === tabs.value.length ? document.value.dockviewLayout : null,
+    }, null, 2)
     const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }))
     const link = globalThis.document.createElement('a')
     link.href = url
@@ -249,9 +302,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     URL.revokeObjectURL(url)
   }
 
-  async function importWorkspaceFile(file: File) {
+  async function importWorkspaceFile(file: File, mode: 'replace' | 'merge' = 'replace') {
     try {
-      return importValue(JSON.parse(await file.text()))
+      return importValue(JSON.parse(await file.text()), mode)
     } catch {
       return false
     }

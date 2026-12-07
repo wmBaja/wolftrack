@@ -17,6 +17,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
     <div
       v-if="dialogState.open && dialogState.options"
       class="dialog"
+      :class="dialogState.options.className"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="dialog-title"
@@ -140,5 +141,29 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 .dialog-button:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+.dialog.workspace-import-dialog .dialog-content {
+  width: min(500px, 100%);
+  padding: 24px;
+}
+
+.dialog.workspace-import-dialog .dialog-actions {
+  gap: 8px;
+}
+
+.dialog.workspace-import-dialog .dialog-button {
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .dialog.workspace-import-dialog .dialog-actions {
+    flex-direction: column-reverse;
+  }
+
+  .dialog.workspace-import-dialog .dialog-button {
+    width: 100%;
+  }
 }
 </style>
