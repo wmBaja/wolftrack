@@ -1,19 +1,18 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { GridviewVue, Orientation } from 'dockview-vue'
-import type { GridviewReadyEvent, VueComponent } from 'dockview-vue'
-import type { Direction, GridviewApi } from 'dockview-vue'
+import type { GridviewApi, VueComponent } from 'dockview-vue'
 import 'dockview-vue/dist/styles/dockview.css'
 import ContextMenu from '@imengyu/vue3-context-menu'
 import { useWidgetStore } from '@/core/stores/widgetStore'
-import type { WidgetPlacement } from '@/core/stores/widgetStore'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
 import { panels } from '@/shell/registries'
 import DashboardTilePanel from '@/shell/DashboardTilePanel.vue'
 import PluginErrorBoundary from '@/shell/PluginErrorBoundary.vue'
-import type { TileLayoutState } from '@/core/workspace'
 import { useDashboardCanvas } from '@/shell/useDashboardCanvas'
+import { useDashboardCanvasResize } from '@/shell/useDashboardCanvasResize'
 import { useDashboardTilePersistence } from '@/shell/useDashboardTilePersistence'
+import { useDashboardTileLayout } from '@/shell/useDashboardTileLayout'
 
 const props = defineProps<{ tabId: string }>()
 const workspaceStore = useWorkspaceStore()
@@ -29,25 +28,7 @@ const dashboardPanels = computed(() => panels.entries.value
 const tileComponents = { widget: DashboardTilePanel as unknown as VueComponent }
 const importInput = ref<HTMLInputElement>()
 const gridApi = shallowRef<GridviewApi>()
-const canvasResizeHover = ref<'width' | 'height' | null>(null)
-const activeCanvasResize = ref<{
-  pointerId: number
-  axis: 'width' | 'height'
-  startPosition: number
-  lastPosition: number
-  lastClientX: number
-  lastClientY: number
-  target: HTMLElement
-  mode: 'border' | 'sash'
-} | null>(null)
-let syncingPanels = false
-let resizeAutogrowTimer: ReturnType<typeof setInterval> | undefined
-let resizeCursorPanel: HTMLElement | undefined
-const disposables: Array<{ dispose: () => void }> = []
-const MIN_WIDGET_WIDTH = 320
-const MIN_WIDGET_HEIGHT = 220
-const BORDER_RESIZE_HIT_SIZE = 32
-const OUTER_EDGE_ALIGNMENT_TOLERANCE = 24
+const syncingPanels = ref(false)
 let scheduleTileStateSave = () => {}
 const canvas = useDashboardCanvas({
   gridApi,
@@ -85,30 +66,59 @@ const tilePersistence = useDashboardTilePersistence({
   canvasZoom,
   manualCanvasWidth,
   manualCanvasHeight,
-  isSyncing: () => syncingPanels,
+  isSyncing: () => syncingPanels.value,
   setDashboardTileState: workspaceStore.setDashboardTileState,
 })
 scheduleTileStateSave = tilePersistence.schedule
-const { findSavedPanelMinimums, persist: persistTileState } = tilePersistence
+const { persist: persistTileState } = tilePersistence
+const tileLayout = useDashboardTileLayout({
+  gridApi,
+  dashboardTabId,
+  dashboard,
+  dashboardWidgets,
+  pendingPlacement,
+  syncingPanels,
+  minimumCanvasWidth,
+  minimumCanvasHeight,
+  manualCanvasWidth,
+  manualCanvasHeight,
+  canvasWidth,
+  canvasHeight,
+  updateCanvasMinimums,
+  initializeCanvasSizeFromViewport,
+  readSavedCanvasSize,
+  restoreCanvasView,
+  scheduleTileStateSave,
+  persistTileState,
+  takePlacement: widgetStore.takePlacement,
+  removeWidget: widgetStore.removeWidget,
+  confirmPendingPlacement: widgetStore.confirmPendingPlacement,
+  cancelPendingPlacementForTab: widgetStore.cancelPendingPlacement,
+})
+const { onGridReady, repositionPanel, placePendingWidget, cancelPendingPlacement } = tileLayout
+const canvasResize = useDashboardCanvasResize({
+  gridApi,
+  viewportElement,
+  canvasElement,
+  canvasZoom,
+  canvasWidth,
+  canvasHeight,
+  minimumCanvasWidth,
+  minimumCanvasHeight,
+  manualCanvasWidth,
+  manualCanvasHeight,
+  persistTileState,
+})
+const { canvasResizeHover, startCanvasResize, updateResizeCursor } = canvasResize
+
+provide('wolftrack-reposition-panel', repositionPanel)
+provide('wolftrack-pending-widget-placement', pendingPlacement)
+provide('wolftrack-place-pending-widget', placePendingWidget)
 
 onMounted(() => { void workspaceStore.load() })
-onMounted(() => {
-  window.addEventListener('keydown', handlePlacementKeydown)
-  window.addEventListener('pointermove', normalizeSashPointerMove, true)
-})
+onMounted(() => window.addEventListener('keydown', handlePlacementKeydown))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handlePlacementKeydown)
-  window.removeEventListener('pointermove', normalizeSashPointerMove, true)
-  window.removeEventListener('pointermove', resizeCanvas, true)
-  window.removeEventListener('pointerup', finishCanvasResize)
-  window.removeEventListener('pointercancel', finishCanvasResize)
-  if (resizeAutogrowTimer) clearInterval(resizeAutogrowTimer)
-  disposables.forEach((disposable) => disposable.dispose())
-})
-
-watch(() => dashboardWidgets.value.map((widget) => String(widget.i)).join('|'), async () => {
-  await nextTick()
-  syncPanels()
 })
 
 watch(() => workspaceStore.document.activeTabId, (activeTabId) => {
@@ -117,389 +127,8 @@ watch(() => workspaceStore.document.activeTabId, (activeTabId) => {
   }
 })
 
-function onGridReady({ api }: GridviewReadyEvent) {
-  gridApi.value = api
-  const state = dashboard.value?.layout.state
-  const widgetIds = new Set(dashboardWidgets.value.map(widget => String(widget.i)))
-  const canvasSize = readSavedCanvasSize(state)
-  manualCanvasWidth.value = canvasSize?.width ?? 0
-  manualCanvasHeight.value = canvasSize?.height ?? 0
-
-  if (state) {
-    try {
-      api.fromJSON(toGridviewState(state))
-    } catch (error) {
-      console.warn('Could not restore dashboard tile layout; rebuilding it:', error)
-      api.clear()
-    }
-  }
-
-  syncingPanels = true
-  syncPanels(false)
-  syncingPanels = false
-
-  // Restored tile state is only accepted when it contains no unknown panel IDs.
-  if (api.panels.some(panel => !widgetIds.has(panel.id))) {
-    syncingPanels = true
-    api.clear()
-    syncPanels(false)
-    syncingPanels = false
-  }
-
-  restoreCanvasView(state)
-
-  disposables.push(api.onDidLayoutChange(() => {
-    updateCanvasMinimums()
-    if (syncingPanels) return
-    scheduleTileStateSave()
-  }))
-  disposables.push(api.onDidRemovePanel((panel) => {
-    if (syncingPanels) return
-    widgetStore.removeWidget(panel.id, dashboardTabId.value)
-  }))
-}
-
-function repositionPanel(sourceId: string, targetId: string, direction: Direction) {
-  const api = gridApi.value
-  const source = api?.getPanel(sourceId)
-  const target = api?.getPanel(targetId)
-  if (!api || !source || !target) return
-  const sourceLayout = api.panels.find((panel) => panel.id === sourceId)
-  const minimumWidth = Math.max(MIN_WIDGET_WIDTH, sourceLayout?.minimumWidth ?? MIN_WIDGET_WIDTH)
-  const minimumHeight = Math.max(MIN_WIDGET_HEIGHT, sourceLayout?.minimumHeight ?? MIN_WIDGET_HEIGHT)
-
-  syncingPanels = true
-  try {
-    // Gridview.movePanel calculates the target path before removing the source.
-    // Removing a panel can collapse that branch and invalidate the cached path.
-    api.removePanel(source)
-    api.addPanel({
-      id: sourceId,
-      component: 'widget',
-      params: { widgetId: sourceId, tabId: dashboardTabId.value },
-      minimumWidth,
-      minimumHeight,
-      position: { direction, referencePanel: targetId },
-    })
-  } finally {
-    syncingPanels = false
-  }
-  updateCanvasMinimums()
-  initializeCanvasSizeFromViewport()
-  persistTileState()
-}
-
-provide('wolftrack-reposition-panel', repositionPanel)
-provide('wolftrack-pending-widget-placement', pendingPlacement)
-provide('wolftrack-place-pending-widget', placePendingWidget)
-
-function syncPanels(saveState = true) {
-  const api = gridApi.value
-  if (!api) return
-  const ids = dashboardWidgets.value.map(widget => String(widget.i))
-  const wanted = new Set(ids)
-
-  syncingPanels = true
-  try {
-    for (const panel of [...api.panels]) {
-      if (!wanted.has(panel.id)) api.removePanel(panel)
-      else {
-        const savedMinimums = findSavedPanelMinimums(panel.id)
-        panel.api.setConstraints({
-          minimumWidth: Math.max(MIN_WIDGET_WIDTH, panel.minimumWidth, savedMinimums?.width ?? 0),
-          minimumHeight: Math.max(MIN_WIDGET_HEIGHT, panel.minimumHeight, savedMinimums?.height ?? 0),
-        })
-      }
-    }
-
-    ids.forEach((id, index) => {
-      if (api.getPanel(id)) return
-      const previous = index > 0 ? ids[index - 1] : undefined
-      const placement = widgetStore.takePlacement(id)
-      const panelOptions = {
-        id,
-        component: 'widget',
-        params: { widgetId: id, tabId: dashboardTabId.value },
-        minimumWidth: MIN_WIDGET_WIDTH,
-        minimumHeight: MIN_WIDGET_HEIGHT,
-      }
-      if (placement?.kind === 'split' && api.getPanel(placement.targetId)) {
-        api.addPanel({
-          ...panelOptions,
-          position: { direction: placement.direction, referencePanel: placement.targetId },
-        })
-      } else if (placement?.kind === 'edge' && api.panels.length) {
-        addPanelAtCanvasEdge(api, panelOptions, placement.direction)
-      } else {
-        api.addPanel({
-          ...panelOptions,
-          ...(previous ? {
-            position: {
-              direction: index % 2 === 0 ? 'below' : 'right',
-              referencePanel: previous,
-            },
-          } : {}),
-        })
-      }
-    })
-  } finally {
-    syncingPanels = false
-  }
-  updateCanvasMinimums()
-  initializeCanvasSizeFromViewport()
-  if (saveState) persistTileState()
-}
-
-function addPanelAtCanvasEdge(
-  api: GridviewApi,
-  panelOptions: {
-    id: string
-    component: string
-    params: { widgetId: string; tabId: string }
-    minimumWidth: number
-    minimumHeight: number
-  },
-  direction: Direction,
-) {
-  const previousWidth = canvasWidth.value
-  const previousHeight = canvasHeight.value
-  const isHorizontalEdge = direction === 'left' || direction === 'right'
-  api.orientation = isHorizontalEdge ? Orientation.HORIZONTAL : Orientation.VERTICAL
-
-  if (api.panels.length === 1) {
-    api.addPanel({ ...panelOptions, position: { direction, referencePanel: api.panels[0]!.id } })
-  } else {
-    const layout = api.toJSON()
-    const root = layout.grid.root as { type?: string; data?: unknown }
-    const childCount = root.type === 'branch' && Array.isArray(root.data) ? root.data.length : 1
-    const addAtStart = direction === 'left' || direction === 'above'
-    api.addPanel({ ...panelOptions, location: [addAtStart ? 0 : childCount] })
-  }
-
-  updateCanvasMinimums()
-  if (isHorizontalEdge) {
-    manualCanvasWidth.value = Math.max(previousWidth + MIN_WIDGET_WIDTH, minimumCanvasWidth.value)
-  } else {
-    manualCanvasHeight.value = Math.max(previousHeight + MIN_WIDGET_HEIGHT, minimumCanvasHeight.value)
-  }
-  initializeCanvasSizeFromViewport()
-}
-
-function placePendingWidget(placement: WidgetPlacement) {
-  if (pendingPlacement.value?.tabId !== dashboardTabId.value) return
-  widgetStore.confirmPendingPlacement(placement)
-}
-
-function cancelPendingPlacement() {
-  widgetStore.cancelPendingPlacement(dashboardTabId.value)
-}
-
 function handlePlacementKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && isPlacementMode.value) cancelPendingPlacement()
-}
-
-function startCanvasResize(event: PointerEvent) {
-  if (event.button !== 0) return
-  const target = event.target instanceof Element ? event.target : null
-  if (!target) return
-  if (target.closest('.tile-placement-targets, .canvas-edge-placement, .placement-mode-banner')) return
-  const sash = target.closest<HTMLElement>('.dv-sash')
-  if (sash && gridApi.value && gridApi.value.panels.length > 1) {
-    const split = sash.closest<HTMLElement>('.dv-split-view-container')
-    if (!split) return
-    const axis = split.classList.contains('dv-horizontal') ? 'width' : 'height'
-    const position = axis === 'width'
-      ? normalizeCanvasPointerCoordinate(event.clientX, 'width')
-      : normalizeCanvasPointerCoordinate(event.clientY, 'height')
-    activeCanvasResize.value = {
-      pointerId: event.pointerId,
-      axis,
-      startPosition: position,
-      lastPosition: position,
-      lastClientX: event.clientX,
-      lastClientY: event.clientY,
-      target: sash,
-      mode: 'sash',
-    }
-    normalizeSashPointerEvent(event)
-    window.addEventListener('pointermove', resizeCanvas, true)
-    window.addEventListener('pointerup', finishCanvasResize)
-    window.addEventListener('pointercancel', finishCanvasResize)
-    startResizeEdgeAutogrow()
-    return
-  }
-
-  const panel = target.closest<HTMLElement>('.tile-panel')
-  if (!panel) return
-  const axis = resizableOuterEdge(panel, event.clientX, event.clientY)
-  if (!axis) return
-  event.preventDefault()
-  event.stopPropagation()
-  const canvas = canvasElement.value?.getBoundingClientRect()
-  if (!canvas) return
-  const position = axis === 'width' ? event.clientX : event.clientY
-  activeCanvasResize.value = {
-    pointerId: event.pointerId,
-    axis,
-    startPosition: position,
-    lastPosition: position,
-    lastClientX: event.clientX,
-    lastClientY: event.clientY,
-    target: panel,
-    mode: 'border',
-  }
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-  window.addEventListener('pointermove', resizeCanvas, true)
-  window.addEventListener('pointerup', finishCanvasResize)
-  window.addEventListener('pointercancel', finishCanvasResize)
-  startResizeEdgeAutogrow()
-}
-
-function updateResizeCursor(event: PointerEvent) {
-  const panel = event.target instanceof Element ? event.target.closest<HTMLElement>('.tile-panel') : null
-  if (resizeCursorPanel && resizeCursorPanel !== panel) {
-    resizeCursorPanel.style.cursor = ''
-  }
-  resizeCursorPanel = panel ?? undefined
-  const activeResize = activeCanvasResize.value
-  if (activeResize?.mode === 'border') {
-    canvasResizeHover.value = activeResize.axis
-    activeResize.target.style.cursor = activeResize.axis === 'width' ? 'ew-resize' : 'ns-resize'
-    resizeCursorPanel = activeResize.target
-    return
-  }
-  if (!panel || activeResize) {
-    canvasResizeHover.value = null
-    if (panel) {
-      panel.style.cursor = ''
-    }
-    return
-  }
-  const edge = resizableOuterEdge(panel, event.clientX, event.clientY)
-  canvasResizeHover.value = edge ?? null
-  panel.style.cursor = edge === 'width' ? 'ew-resize' : edge === 'height' ? 'ns-resize' : ''
-}
-
-function normalizeCanvasPointerCoordinate(position: number, axis: 'width' | 'height') {
-  const canvasBounds = canvasElement.value?.getBoundingClientRect()
-  if (!canvasBounds) return position
-  const origin = axis === 'width' ? canvasBounds.left : canvasBounds.top
-  return origin + (position - origin) / canvasZoom.value
-}
-
-function normalizeSashPointerEvent(event: PointerEvent) {
-  if (canvasZoom.value === 1) return
-  const clientX = normalizeCanvasPointerCoordinate(event.clientX, 'width')
-  const clientY = normalizeCanvasPointerCoordinate(event.clientY, 'height')
-  Object.defineProperty(event, 'clientX', { configurable: true, value: clientX })
-  Object.defineProperty(event, 'clientY', { configurable: true, value: clientY })
-}
-
-function normalizeSashPointerMove(event: PointerEvent) {
-  const resize = activeCanvasResize.value
-  if (!resize || resize.mode !== 'sash' || resize.pointerId !== event.pointerId) return
-  resize.lastClientX = event.clientX
-  resize.lastClientY = event.clientY
-  normalizeSashPointerEvent(event)
-}
-
-function resizableOuterEdge(panel: HTMLElement, x: number, y: number): 'width' | 'height' | undefined {
-  const panelBounds = panel.getBoundingClientRect()
-  const canvasBounds = canvasElement.value?.getBoundingClientRect()
-  if (!canvasBounds) return undefined
-  const scale = canvasZoom.value
-  const extendsToRightEdge = panelBounds.right >= canvasBounds.right - OUTER_EDGE_ALIGNMENT_TOLERANCE * scale
-  const extendsToBottomEdge = panelBounds.bottom >= canvasBounds.bottom - OUTER_EDGE_ALIGNMENT_TOLERANCE * scale
-  const nearRight = extendsToRightEdge
-    && x >= panelBounds.right - BORDER_RESIZE_HIT_SIZE * scale
-    && x <= panelBounds.right + 2
-  const nearBottom = extendsToBottomEdge
-    && y >= panelBounds.bottom - BORDER_RESIZE_HIT_SIZE * scale
-    && y <= panelBounds.bottom + 2
-  return nearRight ? 'width' : nearBottom ? 'height' : undefined
-}
-
-function setManualCanvasDimension(axis: 'width' | 'height', size: number) {
-  if (axis === 'width') {
-    manualCanvasWidth.value = size > minimumCanvasWidth.value ? Math.round(size) : 0
-  } else {
-    manualCanvasHeight.value = size > minimumCanvasHeight.value ? Math.round(size) : 0
-  }
-}
-
-function resizeCanvas(event: PointerEvent) {
-  const resize = activeCanvasResize.value
-  if (!resize || resize.pointerId !== event.pointerId) return
-  const position = resize.axis === 'width' ? event.clientX : event.clientY
-  const delta = position - resize.lastPosition
-  resize.lastPosition = position
-  if (resize.mode === 'border') {
-    resize.lastClientX = event.clientX
-    resize.lastClientY = event.clientY
-  }
-  if (resize.mode === 'border') {
-    event.preventDefault()
-    const currentSize = resize.axis === 'width' ? canvasWidth.value : canvasHeight.value
-    setManualCanvasDimension(resize.axis, currentSize + delta / canvasZoom.value)
-  } else {
-    const sashBounds = resize.target.getBoundingClientRect()
-    const sashScreenPosition = resize.axis === 'width'
-      ? sashBounds.left + sashBounds.width / 2
-      : sashBounds.top + sashBounds.height / 2
-    const sashPosition = normalizeCanvasPointerCoordinate(sashScreenPosition, resize.axis)
-    const outwardDelta = position - sashPosition
-    if (resize.target.classList.contains('dv-maximum') && outwardDelta > 0) {
-      const currentSize = resize.axis === 'width' ? canvasWidth.value : canvasHeight.value
-      setManualCanvasDimension(resize.axis, currentSize + outwardDelta)
-    }
-  }
-}
-
-function startResizeEdgeAutogrow() {
-  if (resizeAutogrowTimer) clearInterval(resizeAutogrowTimer)
-  resizeAutogrowTimer = window.setInterval(expandCanvasAtViewportEdge, 60)
-}
-
-function expandCanvasAtViewportEdge() {
-  const resize = activeCanvasResize.value
-  const viewport = viewportElement.value
-  const canvas = canvasElement.value
-  if (!resize || !viewport || !canvas || resize.lastPosition <= resize.startPosition) return
-
-  const bounds = viewport.getBoundingClientRect()
-  const nearWindowEdge = resize.axis === 'width'
-    ? resize.lastClientX >= bounds.right - 28
-    : resize.lastClientY >= bounds.bottom - 28
-  const sashAtLimit = resize.mode !== 'sash' || resize.target.classList.contains('dv-maximum')
-  if (!nearWindowEdge || !sashAtLimit) return
-
-  const size = resize.axis === 'width' ? canvasWidth.value : canvasHeight.value
-  setManualCanvasDimension(resize.axis, size + 20 / canvasZoom.value)
-}
-
-function finishCanvasResize(event: PointerEvent) {
-  if (activeCanvasResize.value?.pointerId !== event.pointerId) return
-  const finishedResize = activeCanvasResize.value
-  activeCanvasResize.value = null
-  if (finishedResize.mode === 'border') {
-    canvasResizeHover.value = finishedResize.axis
-    finishedResize.target.style.cursor = finishedResize.axis === 'width' ? 'ew-resize' : 'ns-resize'
-    resizeCursorPanel = finishedResize.target
-  }
-  window.removeEventListener('pointermove', resizeCanvas, true)
-  window.removeEventListener('pointerup', finishCanvasResize)
-  window.removeEventListener('pointercancel', finishCanvasResize)
-  if (resizeAutogrowTimer) clearInterval(resizeAutogrowTimer)
-  resizeAutogrowTimer = undefined
-  persistTileState()
-}
-
-function toGridviewState(state: TileLayoutState): Parameters<GridviewApi['fromJSON']>[0] {
-  const grid = state.grid
-  if (!grid || typeof grid !== 'object' || Array.isArray(grid) || !('root' in grid)) {
-    throw new Error('Saved tile layout has an invalid structure')
-  }
-  return state as unknown as Parameters<GridviewApi['fromJSON']>[0]
 }
 
 function handleDashboardContextMenu(event: MouseEvent) {
