@@ -23,14 +23,17 @@ const availableViews = computed(() => [...views.entries.value].sort((a, b) => a.
 let syncingPanels = false
 let restoredDockview = false
 let restoredImportRevision = 0
+let dockviewSaveTimer: ReturnType<typeof setTimeout> | undefined
 const disposables: Array<{ dispose: () => void }> = []
 
 function flushWorkspaceOnPageHide() {
+  flushDockviewLayoutSave()
   void workspaceStore.flush()
 }
 
 function handleWorkspaceShortcuts(event: KeyboardEvent) {
-  if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.repeat || event.defaultPrevented) return
+  if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.repeat || event.defaultPrevented
+    || event.isComposing || isEditableTarget(event.target)) return
 
   const key = event.key.toLowerCase()
   if (key === 't' && event.shiftKey) {
@@ -61,6 +64,7 @@ onBeforeUnmount(() => {
   disposables.forEach((disposable) => disposable.dispose())
   window.removeEventListener('pagehide', flushWorkspaceOnPageHide)
   window.removeEventListener('keydown', handleWorkspaceShortcuts)
+  flushDockviewLayoutSave()
   void workspaceStore.flush()
 })
 
@@ -93,7 +97,7 @@ function onDockviewReady({ api }: DockviewReadyEvent) {
   disposables.push(api.onDidMutateLayout((event) => {
     if (syncingPanels) return
     if (event.kind === 'move') workspaceStore.reorderTabs(api.panels.map((panel) => panel.id))
-    saveDockviewLayout()
+    scheduleDockviewLayoutSave()
   }))
 
   restoreDockview()
@@ -106,8 +110,7 @@ function restoreDockview() {
 
   syncingPanels = true
   try {
-    const layout = workspaceStore.document.dockviewLayout
-    if (layout) api.fromJSON(layout as unknown as Parameters<typeof api.fromJSON>[0])
+    restoreDockviewLayout(api, workspaceStore.document.dockviewLayout)
   } catch (error) {
     console.warn('Failed to restore Dockview layout; rebuilding tabs:', error)
     api.clear()
@@ -126,8 +129,7 @@ function restoreImportedDockview() {
   syncingPanels = true
   try {
     api.clear()
-    const layout = workspaceStore.document.dockviewLayout
-    if (layout) api.fromJSON(layout as unknown as Parameters<typeof api.fromJSON>[0])
+    restoreDockviewLayout(api, workspaceStore.document.dockviewLayout)
   } catch (error) {
     console.warn('Failed to restore imported Dockview layout; rebuilding tabs:', error)
     api.clear()
@@ -176,6 +178,7 @@ function syncPanels() {
   } finally {
     syncingPanels = false
   }
+  scheduleDockviewLayoutSave()
 }
 
 async function createDashboard(groupId?: string) {
@@ -212,6 +215,34 @@ function saveDockviewLayout() {
   const api = dockApi.value
   if (!api || !workspaceStore.loaded || syncingPanels) return
   workspaceStore.setDockviewLayout(JSON.parse(JSON.stringify(api.toJSON())))
+}
+
+function scheduleDockviewLayoutSave() {
+  if (dockviewSaveTimer) clearTimeout(dockviewSaveTimer)
+  dockviewSaveTimer = setTimeout(flushDockviewLayoutSave, 120)
+}
+
+function flushDockviewLayoutSave() {
+  if (dockviewSaveTimer) clearTimeout(dockviewSaveTimer)
+  dockviewSaveTimer = undefined
+  saveDockviewLayout()
+}
+
+function isEditableTarget(target: EventTarget | null) {
+  return target instanceof Element
+    && Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'))
+}
+
+function restoreDockviewLayout(api: DockviewReadyEvent['api'], layout: Record<string, unknown> | null) {
+  if (!layout) return
+  if (!isRecord(layout.grid) || !isRecord(layout.panels)) {
+    throw new Error('Saved Dockview layout has an invalid structure')
+  }
+  api.fromJSON(layout as unknown as Parameters<typeof api.fromJSON>[0])
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function showAddTabMenu(event: MouseEvent, groupId?: string) {

@@ -12,11 +12,13 @@ import { panels } from '@/shell/registries'
 import DashboardTilePanel from '@/shell/DashboardTilePanel.vue'
 import PluginErrorBoundary from '@/shell/PluginErrorBoundary.vue'
 import type { TileLayoutState } from '@/core/workspace'
+import { useDashboardCanvas } from '@/shell/useDashboardCanvas'
+import { useDashboardTilePersistence } from '@/shell/useDashboardTilePersistence'
 
-const props = defineProps<{ tabId?: string }>()
+const props = defineProps<{ tabId: string }>()
 const workspaceStore = useWorkspaceStore()
 const widgetStore = useWidgetStore()
-const dashboardTabId = computed(() => props.tabId ?? workspaceStore.document.activeTabId)
+const dashboardTabId = computed(() => props.tabId)
 const dashboard = computed(() => workspaceStore.getDashboardTab(dashboardTabId.value))
 const dashboardWidgets = computed(() => dashboard.value?.layout.widgets ?? [])
 const pendingPlacement = computed(() => widgetStore.pendingPlacement)
@@ -27,15 +29,6 @@ const dashboardPanels = computed(() => panels.entries.value
 const tileComponents = { widget: DashboardTilePanel as unknown as VueComponent }
 const importInput = ref<HTMLInputElement>()
 const gridApi = shallowRef<GridviewApi>()
-const viewportElement = ref<HTMLDivElement>()
-const canvasElement = ref<HTMLDivElement>()
-const viewportWidth = ref(0)
-const viewportHeight = ref(0)
-const zoomScale = ref(1)
-const minimumCanvasWidth = ref(0)
-const minimumCanvasHeight = ref(0)
-const manualCanvasWidth = ref(0)
-const manualCanvasHeight = ref(0)
 const canvasResizeHover = ref<'width' | 'height' | null>(null)
 const activeCanvasResize = ref<{
   pointerId: number
@@ -47,9 +40,7 @@ const activeCanvasResize = ref<{
   target: HTMLElement
   mode: 'border' | 'sash'
 } | null>(null)
-const activeCanvasPan = ref<{ pointerId: number; lastClientX: number; lastClientY: number } | null>(null)
 let syncingPanels = false
-let saveTimer: ReturnType<typeof setTimeout> | undefined
 let resizeAutogrowTimer: ReturnType<typeof setInterval> | undefined
 let resizeCursorPanel: HTMLElement | undefined
 const disposables: Array<{ dispose: () => void }> = []
@@ -57,92 +48,67 @@ const MIN_WIDGET_WIDTH = 320
 const MIN_WIDGET_HEIGHT = 220
 const BORDER_RESIZE_HIT_SIZE = 32
 const OUTER_EDGE_ALIGNMENT_TOLERANCE = 24
-const MAX_ZOOM_FACTOR = 4
-const MIN_ZOOM_STEP = 0.002
-let viewportResizeObserver: ResizeObserver | undefined
-let previousViewportSize: { width: number; height: number } | undefined
-
-const contentCanvasWidth = computed(() => Math.max(
-  minimumCanvasWidth.value,
-  manualCanvasWidth.value,
-))
-const contentCanvasHeight = computed(() => Math.max(
-  minimumCanvasHeight.value,
-  manualCanvasHeight.value,
-))
-const canvasWidth = computed(() => Math.max(viewportWidth.value, contentCanvasWidth.value))
-const canvasHeight = computed(() => Math.max(viewportHeight.value, contentCanvasHeight.value))
-const minimumZoom = computed(() => {
-  if (!contentCanvasWidth.value || !contentCanvasHeight.value
-    || !viewportWidth.value || !viewportHeight.value) return 1
-  return Math.min(1, Math.max(
-    viewportWidth.value / contentCanvasWidth.value,
-    viewportHeight.value / contentCanvasHeight.value,
-  ))
+let scheduleTileStateSave = () => {}
+const canvas = useDashboardCanvas({
+  gridApi,
+  dashboardTabId,
+  dashboard,
+  scheduleSave: () => scheduleTileStateSave(),
+  setDashboardTileState: workspaceStore.setDashboardTileState,
 })
-const canvasZoom = computed(() => zoomScale.value)
-const canvasStageWidth = computed(() => Math.max(viewportWidth.value, canvasWidth.value * canvasZoom.value))
-const canvasStageHeight = computed(() => Math.max(viewportHeight.value, canvasHeight.value * canvasZoom.value))
+const {
+  viewportElement,
+  canvasElement,
+  minimumCanvasWidth,
+  minimumCanvasHeight,
+  manualCanvasWidth,
+  manualCanvasHeight,
+  activeCanvasPan,
+  canvasWidth,
+  canvasHeight,
+  canvasZoom,
+  canvasStageWidth,
+  canvasStageHeight,
+  updateCanvasMinimums,
+  initializeCanvasSizeFromViewport,
+  readSavedCanvasSize,
+  restoreCanvasView,
+  zoomCanvas,
+  saveCanvasPan,
+  startCanvasPan,
+} = canvas
+const tilePersistence = useDashboardTilePersistence({
+  gridApi,
+  dashboardTabId,
+  dashboard,
+  viewportElement,
+  canvasZoom,
+  manualCanvasWidth,
+  manualCanvasHeight,
+  isSyncing: () => syncingPanels,
+  setDashboardTileState: workspaceStore.setDashboardTileState,
+})
+scheduleTileStateSave = tilePersistence.schedule
+const { findSavedPanelMinimums, persist: persistTileState } = tilePersistence
 
 onMounted(() => { void workspaceStore.load() })
 onMounted(() => {
   window.addEventListener('keydown', handlePlacementKeydown)
-  const viewport = viewportElement.value
-  if (!viewport) return
-  const updateViewportSize = () => {
-    const width = viewport.clientWidth
-    const height = viewport.clientHeight
-    const previousSize = previousViewportSize
-    viewportWidth.value = viewport.clientWidth
-    viewportHeight.value = viewport.clientHeight
-    previousViewportSize = { width, height }
-    initializeCanvasSizeFromViewport()
-    if (previousSize && previousSize.width > 0 && previousSize.height > 0
-      && width > 0 && height > 0) {
-      // Keep the same proportion of the window occupied by the dashboard when
-      // the app is resized, while preserving the current layout and zoom.
-      const resizeFactor = Math.min(width / previousSize.width, height / previousSize.height)
-      const nextZoom = Math.max(
-        minimumZoom.value,
-        Math.min(minimumZoom.value * MAX_ZOOM_FACTOR, zoomScale.value * resizeFactor),
-      )
-      if (nextZoom !== zoomScale.value) {
-        zoomScale.value = nextZoom
-        scheduleTileStateSave()
-      }
-    }
-  }
-  updateViewportSize()
-  viewportResizeObserver = new ResizeObserver(updateViewportSize)
-  viewportResizeObserver.observe(viewport)
   window.addEventListener('pointermove', normalizeSashPointerMove, true)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handlePlacementKeydown)
   window.removeEventListener('pointermove', normalizeSashPointerMove, true)
-  window.removeEventListener('pointermove', panCanvas, true)
-  window.removeEventListener('pointerup', finishCanvasPan)
-  window.removeEventListener('pointercancel', finishCanvasPan)
   window.removeEventListener('pointermove', resizeCanvas, true)
   window.removeEventListener('pointerup', finishCanvasResize)
   window.removeEventListener('pointercancel', finishCanvasResize)
   if (resizeAutogrowTimer) clearInterval(resizeAutogrowTimer)
-  viewportResizeObserver?.disconnect()
   disposables.forEach((disposable) => disposable.dispose())
-  if (saveTimer) clearTimeout(saveTimer)
-  persistTileState()
 })
 
 watch(() => dashboardWidgets.value.map((widget) => String(widget.i)).join('|'), async () => {
   await nextTick()
   syncPanels()
-})
-
-watch(canvasZoom, (nextScale, previousScale) => {
-  const viewport = viewportElement.value
-  if (!viewport || previousScale <= 0 || nextScale === previousScale) return
-  viewport.scrollLeft *= nextScale / previousScale
-  viewport.scrollTop *= nextScale / previousScale
 })
 
 watch(() => workspaceStore.document.activeTabId, (activeTabId) => {
@@ -161,7 +127,7 @@ function onGridReady({ api }: GridviewReadyEvent) {
 
   if (state) {
     try {
-      api.fromJSON(state as TileLayoutState as never)
+      api.fromJSON(toGridviewState(state))
     } catch (error) {
       console.warn('Could not restore dashboard tile layout; rebuilding it:', error)
       api.clear()
@@ -185,8 +151,7 @@ function onGridReady({ api }: GridviewReadyEvent) {
   disposables.push(api.onDidLayoutChange(() => {
     updateCanvasMinimums()
     if (syncingPanels) return
-    if (saveTimer) clearTimeout(saveTimer)
-    saveTimer = setTimeout(persistTileState, 120)
+    scheduleTileStateSave()
   }))
   disposables.push(api.onDidRemovePanel((panel) => {
     if (syncingPanels) return
@@ -331,169 +296,6 @@ function cancelPendingPlacement() {
 
 function handlePlacementKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && isPlacementMode.value) cancelPendingPlacement()
-}
-
-function updateCanvasMinimums() {
-  const api = gridApi.value
-  minimumCanvasWidth.value = api?.panels.length ? api.minimumWidth : 0
-  minimumCanvasHeight.value = api?.panels.length ? api.minimumHeight : 0
-}
-
-function initializeCanvasSizeFromViewport() {
-  if (!gridApi.value?.panels.length) return
-  const viewport = viewportElement.value
-  if (!viewport?.clientWidth || !viewport.clientHeight) return
-  let initialized = false
-  if (!manualCanvasWidth.value) {
-    manualCanvasWidth.value = Math.max(viewport.clientWidth, minimumCanvasWidth.value)
-    initialized = true
-  }
-  if (!manualCanvasHeight.value) {
-    manualCanvasHeight.value = Math.max(viewport.clientHeight, minimumCanvasHeight.value)
-    initialized = true
-  }
-  if (initialized) scheduleTileStateSave()
-}
-
-function readSavedCanvasSize(state: TileLayoutState | null | undefined) {
-  if (!state || typeof state !== 'object') return undefined
-  const canvasSize = (state as Record<string, unknown>).canvasSize
-  if (!canvasSize || typeof canvasSize !== 'object') return undefined
-  const saved = canvasSize as Record<string, unknown>
-  return {
-    width: typeof saved.width === 'number' ? saved.width : 0,
-    height: typeof saved.height === 'number' ? saved.height : 0,
-  }
-}
-
-function restoreCanvasView(state: TileLayoutState | null | undefined) {
-  const view = state && typeof state === 'object'
-    ? (state as Record<string, unknown>).view
-    : undefined
-  const saved = view && typeof view === 'object' ? view as Record<string, unknown> : undefined
-  if (saved?.zoomScaleVersion === 2
-    && typeof saved.zoomScale === 'number'
-    && Number.isFinite(saved.zoomScale)) {
-    zoomScale.value = Math.max(
-      minimumZoom.value,
-      Math.min(minimumZoom.value * MAX_ZOOM_FACTOR, saved.zoomScale),
-    )
-  } else if (typeof saved?.zoom === 'number' && Number.isFinite(saved.zoom)) {
-    zoomScale.value = Math.max(1, Math.min(MAX_ZOOM_FACTOR, saved.zoom))
-  } else {
-    zoomScale.value = minimumZoom.value
-  }
-
-  const savedPanX = (typeof saved?.panX === 'number' ? saved.panX : 0) * canvasZoom.value
-  const savedPanY = (typeof saved?.panY === 'number' ? saved.panY : 0) * canvasZoom.value
-  const applySavedPan = (attempt = 0) => {
-    const viewport = viewportElement.value
-    if (!viewport) return
-    if (!viewport.clientWidth || !viewport.clientHeight) {
-      if (attempt < 120) window.requestAnimationFrame(() => applySavedPan(attempt + 1))
-      return
-    }
-
-    const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth
-    const maxScrollTop = viewport.scrollHeight - viewport.clientHeight
-    const canRestoreX = savedPanX <= maxScrollLeft + 1
-    const canRestoreY = savedPanY <= maxScrollTop + 1
-    if (canRestoreX && canRestoreY) {
-      viewport.scrollLeft = savedPanX
-      viewport.scrollTop = savedPanY
-      scheduleTileStateSave()
-      return
-    }
-
-    if (attempt < 120) window.requestAnimationFrame(() => applySavedPan(attempt + 1))
-  }
-
-  void nextTick(() => window.requestAnimationFrame(() => applySavedPan()))
-}
-
-function zoomCanvas(event: WheelEvent) {
-  if (!event.ctrlKey || !viewportElement.value) return
-  event.preventDefault()
-  event.stopPropagation()
-
-  const viewport = viewportElement.value
-  const bounds = viewport.getBoundingClientRect()
-  const pointerX = event.clientX - bounds.left
-  const pointerY = event.clientY - bounds.top
-  const previousScale = canvasZoom.value
-  const canvasPointX = (viewport.scrollLeft + pointerX) / previousScale
-  const canvasPointY = (viewport.scrollTop + pointerY) / previousScale
-  const change = Math.exp(-event.deltaY * MIN_ZOOM_STEP)
-  zoomScale.value = Math.max(
-    minimumZoom.value,
-    Math.min(minimumZoom.value * MAX_ZOOM_FACTOR, zoomScale.value * change),
-  )
-
-  void nextTick(() => {
-    viewport.scrollLeft = canvasPointX * canvasZoom.value - pointerX
-    viewport.scrollTop = canvasPointY * canvasZoom.value - pointerY
-    scheduleTileStateSave()
-  })
-}
-
-function scheduleTileStateSave() {
-  if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(persistTileState, 120)
-}
-
-function saveCanvasPan() {
-  const viewport = viewportElement.value
-  if (!viewport?.clientWidth || !viewport.clientHeight) return
-
-  const state = dashboard.value?.layout.state ?? {}
-  const previousView = state.view && typeof state.view === 'object'
-    ? state.view as Record<string, unknown>
-    : {}
-  workspaceStore.setDashboardTileState(dashboardTabId.value, {
-    ...state,
-    view: {
-      ...previousView,
-      zoomScale: canvasZoom.value,
-      zoomScaleVersion: 2,
-      panX: viewport.scrollLeft / canvasZoom.value,
-      panY: viewport.scrollTop / canvasZoom.value,
-    },
-  })
-  scheduleTileStateSave()
-}
-
-function startCanvasPan(event: PointerEvent) {
-  if (event.button !== 1 || !viewportElement.value) return
-  event.preventDefault()
-  event.stopPropagation()
-  activeCanvasPan.value = {
-    pointerId: event.pointerId,
-    lastClientX: event.clientX,
-    lastClientY: event.clientY,
-  }
-  window.addEventListener('pointermove', panCanvas, true)
-  window.addEventListener('pointerup', finishCanvasPan)
-  window.addEventListener('pointercancel', finishCanvasPan)
-}
-
-function panCanvas(event: PointerEvent) {
-  const pan = activeCanvasPan.value
-  const viewport = viewportElement.value
-  if (!pan || !viewport || event.pointerId !== pan.pointerId) return
-  event.preventDefault()
-  viewport.scrollLeft -= event.clientX - pan.lastClientX
-  viewport.scrollTop -= event.clientY - pan.lastClientY
-  pan.lastClientX = event.clientX
-  pan.lastClientY = event.clientY
-}
-
-function finishCanvasPan(event: PointerEvent) {
-  if (activeCanvasPan.value?.pointerId !== event.pointerId) return
-  activeCanvasPan.value = null
-  window.removeEventListener('pointermove', panCanvas, true)
-  window.removeEventListener('pointerup', finishCanvasPan)
-  window.removeEventListener('pointercancel', finishCanvasPan)
-  scheduleTileStateSave()
 }
 
 function startCanvasResize(event: PointerEvent) {
@@ -692,66 +494,12 @@ function finishCanvasResize(event: PointerEvent) {
   persistTileState()
 }
 
-function findSavedPanelMinimums(widgetId: string) {
-  const state = dashboard.value?.layout.state
-  if (!state || typeof state !== 'object') return undefined
-  const grid = (state as Record<string, unknown>).grid
-  if (!grid || typeof grid !== 'object') return undefined
-  const root = (grid as Record<string, unknown>).root
-
-  function visit(node: unknown): { width: number; height: number } | undefined {
-    if (!node || typeof node !== 'object') return undefined
-    const record = node as Record<string, unknown>
-    if (record.type === 'leaf' && record.data && typeof record.data === 'object') {
-      const data = record.data as Record<string, unknown>
-      if (data.id === widgetId) {
-        return {
-          width: typeof data.minimumWidth === 'number' ? data.minimumWidth : 0,
-          height: typeof data.minimumHeight === 'number' ? data.minimumHeight : 0,
-        }
-      }
-    }
-    if (Array.isArray(record.data)) {
-      for (const child of record.data) {
-        const result = visit(child)
-        if (result) return result
-      }
-    }
-    return undefined
+function toGridviewState(state: TileLayoutState): Parameters<GridviewApi['fromJSON']>[0] {
+  const grid = state.grid
+  if (!grid || typeof grid !== 'object' || Array.isArray(grid) || !('root' in grid)) {
+    throw new Error('Saved tile layout has an invalid structure')
   }
-
-  return visit(root)
-}
-
-function persistTileState() {
-  const api = gridApi.value
-  if (!api || syncingPanels) return
-  const previousState = dashboard.value?.layout.state
-  const previousView = previousState?.view && typeof previousState.view === 'object'
-    ? previousState.view as Record<string, unknown>
-    : {}
-  const viewport = viewportElement.value
-  const hasViewportSize = Boolean(viewport?.clientWidth && viewport.clientHeight)
-  const state = api.panels.length ? {
-    ...JSON.parse(JSON.stringify(api.toJSON())),
-    ...(manualCanvasWidth.value || manualCanvasHeight.value ? {
-      canvasSize: {
-        width: manualCanvasWidth.value || undefined,
-        height: manualCanvasHeight.value || undefined,
-      },
-    } : {}),
-    view: {
-      zoomScale: zoomScale.value,
-      zoomScaleVersion: 2,
-      panX: hasViewportSize && viewport
-        ? viewport.scrollLeft / canvasZoom.value
-        : typeof previousView.panX === 'number' ? previousView.panX : 0,
-      panY: hasViewportSize && viewport
-        ? viewport.scrollTop / canvasZoom.value
-        : typeof previousView.panY === 'number' ? previousView.panY : 0,
-    },
-  } as TileLayoutState : null
-  workspaceStore.setDashboardTileState(dashboardTabId.value, state)
+  return state as unknown as Parameters<GridviewApi['fromJSON']>[0]
 }
 
 function handleDashboardContextMenu(event: MouseEvent) {

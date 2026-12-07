@@ -9,11 +9,6 @@ const router = createRouter({
       name: 'dashboard',
       component: WorkspaceView
     },
-    ...(import.meta.env.DEV ? [{
-      path: '/workspace-spike',
-      name: 'workspace-spike',
-      component: () => import('@/views/WorkspaceSpikeView.vue'),
-    }] : []),
   ],
 })
 
