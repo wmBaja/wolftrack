@@ -15,6 +15,31 @@ The dashboard is organized as a shell around shared core services and built-in
 features. See [the dashboard architecture guide](apps/dashboard/README.md) for
 the contribution flow and current boundaries.
 
+## Architecture
+
+WolfTrack runs as a desktop application with a Vue renderer and a local Python
+service. Electron starts the FastAPI visualizer, gives it a per-launch token and
+random port, and exposes a narrow preload bridge to the renderer. The dashboard
+uses that bridge to make authenticated HTTP and WebSocket requests to the visualizer.
+
+The dashboard code is divided into three layers:
+
+- **Shell** composes the app frame and workspace, owns contribution registries, and
+  renders registered widgets, views, and toolbar or overlay panels.
+- **Core** provides shared stores and services for workspace state, telemetry,
+  data sources, logs, DBC files, and widget records.
+- **Features** own their UI and register contributions through the plugin SDK
+  context. Built-in features are discovered and activated when the dashboard starts.
+
+The workspace uses Dockview for tabs and split groups. A dashboard tab contains a
+Gridview canvas of widget panels; view tabs host registered view components. Workspace
+and layout state is saved as a versioned document. Widgets request time-series data
+through the shared data hook, which coordinates live WebSocket data and recorded-log
+queries through core services.
+
+The plugin SDK currently defines TypeScript contribution contracts. Built-in features
+use those contracts, while loading third-party plugins remains future work.
+
 ## Development
 
 Requirements: Node `^20.19.0 || >=22.12.0`, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/).
