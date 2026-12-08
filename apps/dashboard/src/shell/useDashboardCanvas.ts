@@ -136,7 +136,7 @@ export function useDashboardCanvas({
     } else if (typeof saved?.zoom === 'number' && Number.isFinite(saved.zoom)) {
       zoomScale.value = Math.max(1, Math.min(MAX_ZOOM_FACTOR, saved.zoom))
     } else {
-      zoomScale.value = minimumZoom.value
+      zoomScale.value = 1
     }
 
     const savedPanX = (typeof saved?.panX === 'number' && Number.isFinite(saved.panX) ? saved.panX : 0) * canvasZoom.value

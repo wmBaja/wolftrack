@@ -172,6 +172,11 @@ export function useDashboardCanvasResize({
     const nearBottom = extendsToBottomEdge
       && y >= panelBounds.bottom - BORDER_RESIZE_HIT_SIZE * scale
       && y <= panelBounds.bottom + 2
+    if (nearRight && nearBottom) {
+      const rightDistance = panelBounds.right - x
+      const bottomDistance = panelBounds.bottom - y
+      return rightDistance <= bottomDistance ? 'width' : 'height'
+    }
     return nearRight ? 'width' : nearBottom ? 'height' : undefined
   }
 

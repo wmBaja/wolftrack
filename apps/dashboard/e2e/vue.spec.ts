@@ -205,9 +205,12 @@ test('resizes a single widget from its border and restores the canvas size', asy
   await viewport.evaluate((element) => element.scrollTo({ left: element.scrollWidth, top: 0 }))
   bounds = await panel.boundingBox()
   expect(bounds).not.toBeNull()
-  await page.mouse.move(bounds!.x + 100, bounds!.y + bounds!.height - 28)
+  const visibleLeft = Math.max(bounds!.x, viewportBounds!.x)
+  const visibleRight = Math.min(bounds!.x + bounds!.width, viewportBounds!.x + viewportBounds!.width)
+  const resizeX = (visibleLeft + visibleRight) / 2
+  await page.mouse.move(resizeX, bounds!.y + bounds!.height - 28)
   await page.mouse.down()
-  await page.mouse.move(bounds!.x + 100, viewportBounds!.y + viewportBounds!.height - 4, { steps: 6 })
+  await page.mouse.move(resizeX, viewportBounds!.y + viewportBounds!.height - 4, { steps: 6 })
   await expect(page.locator('.dashboard-tiles-container')).toHaveAttribute('data-canvas-resize-hover', 'height')
   await page.waitForTimeout(180)
   await page.mouse.up()
@@ -400,5 +403,6 @@ test('renders registered features and preserves an unavailable saved widget', as
   await page.reload();
   await page.getByRole('button', { name: 'Add widget' }).click();
   await page.getByText('Add Chart Widget').click();
+  await page.getByRole('button', { name: 'Add a full-height column to the right of the canvas' }).click();
   await expect(page.getByText('No signals configured.')).toBeVisible();
 });

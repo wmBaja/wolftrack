@@ -4,7 +4,7 @@ import type { Direction, GridviewApi, GridviewReadyEvent } from 'dockview-vue'
 import type { PendingWidgetPlacement, WidgetPlacement } from '@/core/stores/widgetStore'
 import type { DashboardTab, TileLayoutState } from '@/core/workspace'
 import type { Widget } from '@/core/widgets'
-import { MIN_WIDGET_HEIGHT, MIN_WIDGET_WIDTH } from '@/shell/dashboardTileConstants'
+import { MIN_WIDGET_HEIGHT, MIN_WIDGET_WIDTH, TILE_PANEL_INSET } from '@/shell/dashboardTileConstants'
 
 type DashboardTileLayoutOptions = {
   gridApi: ShallowRef<GridviewApi | undefined>
@@ -113,8 +113,8 @@ export function useDashboardTileLayout({
     const target = api?.getPanel(targetId)
     if (!api || !source || !target) return
     const sourceLayout = api.panels.find((panel) => panel.id === sourceId)
-    const minimumWidth = Math.max(MIN_WIDGET_WIDTH, sourceLayout?.minimumWidth ?? MIN_WIDGET_WIDTH)
-    const minimumHeight = Math.max(MIN_WIDGET_HEIGHT, sourceLayout?.minimumHeight ?? MIN_WIDGET_HEIGHT)
+    const minimumWidth = Math.max(MIN_WIDGET_WIDTH + TILE_PANEL_INSET, sourceLayout?.minimumWidth ?? 0)
+    const minimumHeight = Math.max(MIN_WIDGET_HEIGHT + TILE_PANEL_INSET, sourceLayout?.minimumHeight ?? 0)
 
     syncingPanels.value = true
     try {
@@ -150,8 +150,8 @@ export function useDashboardTileLayout({
         else {
           const savedMinimums = findSavedPanelMinimums(panel.id)
           panel.api.setConstraints({
-            minimumWidth: Math.max(MIN_WIDGET_WIDTH, panel.minimumWidth, savedMinimums?.width ?? 0),
-            minimumHeight: Math.max(MIN_WIDGET_HEIGHT, panel.minimumHeight, savedMinimums?.height ?? 0),
+            minimumWidth: Math.max(MIN_WIDGET_WIDTH + TILE_PANEL_INSET, panel.minimumWidth, savedMinimums?.width ?? 0),
+            minimumHeight: Math.max(MIN_WIDGET_HEIGHT + TILE_PANEL_INSET, panel.minimumHeight, savedMinimums?.height ?? 0),
           })
         }
       }
@@ -164,8 +164,8 @@ export function useDashboardTileLayout({
           id,
           component: 'widget',
           params: { widgetId: id, tabId: dashboardTabId.value },
-          minimumWidth: MIN_WIDGET_WIDTH,
-          minimumHeight: MIN_WIDGET_HEIGHT,
+          minimumWidth: MIN_WIDGET_WIDTH + TILE_PANEL_INSET,
+          minimumHeight: MIN_WIDGET_HEIGHT + TILE_PANEL_INSET,
         }
         if (placement?.kind === 'split' && api.getPanel(placement.targetId)) {
           api.addPanel({
