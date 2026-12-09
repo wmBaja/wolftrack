@@ -15,7 +15,7 @@
   /* New additions for consolidation */
   --color-danger: #ef4444;
   --color-hover: rgba(255, 255, 255, 0.05);
-  --navbar-height: 60px; /* Moved from DashboardGrid inline logic */
+  --navbar-height: 50px; /* Shared app navigation height */
 
   /* Modal Specific Variables matching Screenshot */
   --color-modal-bg: #2d3342;
@@ -90,6 +90,18 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Hide all Gridview split marks while retaining the sash hit areas for resizing. */
+.dashboard-tiles-container .dv-grid-view .dv-sash {
+  opacity: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.dashboard-tiles-container .dv-grid-view .dv-split-view-container .dv-view:not(:first-child)::before {
+  display: none !important;
+  content: none !important;
+}
+
 h1,
 h2,
 h3,
@@ -161,4 +173,35 @@ a:hover {
 
 .context-menu-danger:hover {
   background: rgba(239, 68, 68, 0.1) !important;
+}
+
+/* Click-opened toolbar menus should read as dropdowns, not context popups. */
+.toolbar-dropdown-menu.mx-context-menu {
+  min-width: 166px !important;
+  padding: 2px !important;
+  border: 1px solid rgb(255 255 255 / 8%) !important;
+  border-radius: 5px !important;
+  background: var(--color-panel) !important;
+  box-shadow: 0 4px 10px rgb(0 0 0 / 24%) !important;
+}
+
+.toolbar-dropdown-menu .mx-context-menu-items {
+  padding: 0 !important;
+}
+
+.toolbar-dropdown-menu .mx-context-menu-item-wrapper {
+  margin: 0 !important;
+}
+
+.toolbar-dropdown-menu .mx-context-menu-item {
+  min-height: 26px;
+  padding: 2px 7px !important;
+  border-radius: 3px !important;
+  color: var(--color-text) !important;
+  font-size: 12px;
+}
+
+.toolbar-dropdown-menu .mx-context-menu-item:hover,
+.toolbar-dropdown-menu .mx-context-menu-item.keyboard-focus {
+  background: var(--color-hover) !important;
 }

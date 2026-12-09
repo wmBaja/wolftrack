@@ -3,7 +3,7 @@ import { promises as fs } from 'fs'
 import { spawn } from 'child_process'
 import { randomBytes } from 'crypto'
 import { app, BrowserWindow, ipcMain, dialog } from 'electron'
-import { fileURLToPath } from 'url'
+import { fileURLToPath, pathToFileURL } from 'url'
 import { waitForBackendReady } from './backendReadiness.js'
 
 const __filename = fileURLToPath(import.meta.url);
@@ -11,6 +11,7 @@ const __dirname = path.dirname(__filename);
 
 // Check if running in development
 const isDev = process.env.NODE_ENV === 'development';
+const dockviewPopoutsEnabled = process.env.WOLFTRACK_ENABLE_DOCKVIEW_POPOUTS === 'true';
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -26,16 +27,24 @@ function createWindow() {
       : path.join(__dirname, '../public/icon.png')
   });
 
+  const rendererEntry = app.isPackaged
+    ? path.join(process.resourcesPath, 'dist', 'index.html')
+    : path.join(__dirname, '../dist/index.html')
+  const appUrl = isDev ? 'http://localhost:3000/' : pathToFileURL(rendererEntry).href
+  const popoutUrl = isDev
+    ? 'http://localhost:3000/dockview-popout.html'
+    : pathToFileURL(path.join(process.resourcesPath, 'dist', 'dockview-popout.html')).href
+  win.webContents.setWindowOpenHandler(({ url }) => ({
+    action: url.startsWith(appUrl) || (dockviewPopoutsEnabled && url.startsWith(popoutUrl)) ? 'allow' : 'deny',
+  }))
+
   // In development, load from dev server
   // In production, load from built files
   if (isDev) {
     win.loadURL('http://localhost:3000'); // Adjust port to match your Vue dev server
     win.webContents.openDevTools();
   } else {
-    const indexPath = app.isPackaged
-      ? path.join(process.resourcesPath, 'dist', 'index.html')
-      : path.join(__dirname, '../dist/index.html');
-    win.loadFile(indexPath);
+    win.loadFile(rendererEntry);
   }
 }
 
@@ -61,6 +70,86 @@ ipcMain.handle('download:file-from-url', async (_event, { url, suggestedFilename
 
   const data = Buffer.from(await response.arrayBuffer())
   await fs.writeFile(result.filePath, data)
+  return true
+})
+
+function getWorkspaceFilePath() {
+  return path.join(app.getPath('userData'), 'workspace.json')
+}
+
+function getLegacyWorkspaceFilePaths() {
+  const appDataPath = app.getPath('appData')
+  return [
+    path.join(appDataPath, 'wolftrack', 'workspace.json'),
+    path.join(appDataPath, 'WolfTrack', 'workspace.json'),
+    path.join(appDataPath, '@wolftrack', 'dashboard', 'workspace.json'),
+  ].filter((filePath) => filePath !== getWorkspaceFilePath())
+}
+
+function isWorkspaceEnvelope(value) {
+  return value && typeof value === 'object'
+    && value.format === 'wolftrack-workspace'
+    && (value.version === 2 || value.version === 3 || value.version === 4)
+    && Array.isArray(value.tabs)
+}
+
+ipcMain.handle('workspace:load', async () => {
+  const workspacePath = getWorkspaceFilePath()
+  const paths = [workspacePath, `${workspacePath}.bak`, ...getLegacyWorkspaceFilePaths()]
+  for (const filePath of paths) {
+    try {
+      const recovered = JSON.parse(await fs.readFile(filePath, 'utf8'))
+      if (!isWorkspaceEnvelope(recovered)) continue
+      if (filePath !== workspacePath) {
+        const temporaryPath = `${workspacePath}.tmp`
+        await fs.writeFile(temporaryPath, JSON.stringify(recovered), 'utf8')
+        await fs.rename(temporaryPath, workspacePath)
+      }
+      return recovered
+    } catch {
+      // Try the backup and previous app-name locations before creating a new workspace.
+    }
+  }
+  return null
+})
+
+ipcMain.handle('workspace:popout-config', async () => ({
+  enabled: dockviewPopoutsEnabled,
+  url: isDev
+    ? 'http://localhost:3000/dockview-popout.html'
+    : pathToFileURL(path.join(process.resourcesPath, 'dist', 'dockview-popout.html')).href,
+}))
+
+ipcMain.handle('workspace:save', async (_event, value) => {
+  if (!isWorkspaceEnvelope(value)) throw new Error('Invalid workspace document')
+  const workspacePath = getWorkspaceFilePath()
+  const backupPath = `${workspacePath}.bak`
+  const temporaryPath = `${workspacePath}.tmp`
+  const serialized = JSON.stringify(value)
+  let hasLastGoodCopy = false
+
+  try {
+    const previous = JSON.parse(await fs.readFile(workspacePath, 'utf8'))
+    if (isWorkspaceEnvelope(previous)) {
+      await fs.copyFile(workspacePath, backupPath)
+      hasLastGoodCopy = true
+    }
+  } catch {
+    // A last-good backup may still be available when the current file is unreadable.
+  }
+
+  if (!hasLastGoodCopy) {
+    try {
+      const backup = JSON.parse(await fs.readFile(backupPath, 'utf8'))
+      hasLastGoodCopy = isWorkspaceEnvelope(backup)
+    } catch {
+      hasLastGoodCopy = false
+    }
+  }
+
+  await fs.writeFile(temporaryPath, serialized, 'utf8')
+  await fs.rename(temporaryPath, workspacePath)
+  if (!hasLastGoodCopy) await fs.copyFile(workspacePath, backupPath)
   return true
 })
 

@@ -26,9 +26,12 @@ flowchart TD
   Loader --> Activate[activate(ctx)]
   Activate --> Registries[widget / panel / command / view registries]
   Registries --> Nav[NavBar renders toolbar panels]
-  Registries --> Grid[DashboardGrid renders widgets and dashboard panels]
+  Registries --> Workspace[WorkspaceView hosts Dockview tabs and split groups]
+  Workspace --> Dashboard[DashboardTiles hosts a Gridview canvas]
+  Dashboard --> Grid[registered widgets and dashboard panels]
+  Workspace --> View[WorkspaceViewPanel hosts registered views]
   Registries --> App[App renders overlay panels]
-  Grid --> WidgetStore[core widget store]
+  Dashboard --> WidgetStore[core widget store]
   Widget[ChartWidget] --> TimeHook[useTimeSeriesData]
   TimeHook --> TimeStore[timeSeriesDataStore]
   TimeStore --> Live[liveDataStore / WebSocket]
@@ -48,8 +51,10 @@ flowchart TD
 3. `src/App.vue` composes the navigation bar, current route, global dialog host, and
    registered overlay panels. `src/router/` maps routes to screens under `src/views/`.
 4. The shell renders contributions by location. `NavBar.vue` mounts left- and right-aligned
-   toolbar panels; `DashboardGrid.vue` mounts dashboard panels and widget components; `App.vue`
-   mounts overlay panels. The shell does not import the built-in feature components directly.
+   toolbar panels; `WorkspaceView.vue` hosts workspace tabs and split groups; `DashboardTiles.vue`
+   mounts dashboard panels and widget components; `WorkspaceViewPanel.vue` mounts registered
+   views; `App.vue` mounts overlay panels. The shell does not import built-in feature components
+   directly.
 
 The registries are keyed by stable IDs: widget `type`, and `id` for views, panels, and
 commands. They expose reactive entry lists for rendering and a `get(id)` lookup. Toolbar
@@ -62,8 +67,10 @@ and content; the shell places their component but does not build a generic panel
 
 - Owns app-level composition and chooses where registered contributions appear.
 - Provides `PluginContext` to feature activation and owns the reactive registries.
-- Hosts the existing grid dashboard and its context menu, including layout import/export and
-  clear-all actions.
+- Hosts the Dockview workspace, including dashboard and view tabs, split groups, and workspace
+  import/export.
+- Hosts each dashboard's Gridview tile canvas. `DashboardTiles.vue` composes layout management,
+  canvas behavior, resizing, and saved tile state through focused composables.
 - Renders `MissingWidget.vue` for a saved widget whose `type` has no current registration.
 
 Shell components may depend on `core` and the SDK. They should discover feature UI through
@@ -80,8 +87,10 @@ registries instead of importing a feature's components.
   derives live signal subscriptions, and builds render-ready chart snapshots.
 - `composables/useTimeSeriesData.ts` registers a component's signal needs and unregisters
   them on unmount. Widgets should use this data hook rather than reading live/log stores.
-- `stores/widgetStore.ts` owns the current widget layout and its `dashboard-widgets`
-  `localStorage` persistence. `widgets.ts` contains the widget record and registered defaults.
+- `stores/widgetStore.ts` owns widget records in each dashboard's tile layout. `widgets.ts`
+  contains the layout-free widget record. `stores/workspaceStore.ts` owns tabs and workspace
+  persistence; dashboard tabs store Gridview's serialized split tree and workspace state stores
+  Dockview's tab and split layout.
 - `dialog.ts` stores the app-wide dialog state rendered by `shell/DialogBox.vue`.
 
 All Pinia stores currently live under `core/stores`, including DAQ, data-source, DBC, and
@@ -129,17 +138,22 @@ load external code, enforce plugin permissions, or isolate plugin code.
 `ctx.data.availableSignals()` returns signal descriptors with IDs, names, and units. The SDK
 contracts are type-only and do not make the dashboard a runtime external-plugin framework.
 
-## Widget layout behavior
+## Workspace and tile layout
 
-The dashboard still uses `grid-layout-plus`. Widget types are open strings rather than a
-closed enum. A registered widget contribution supplies its component and default dimensions;
-unknown types use generic dimensions if a new widget is created from imported data.
+Dockview owns the workspace tab strip, split groups, tab order, and active tab. A tab is either
+a dashboard or a registered view. `WorkspaceView.vue` restores the Dockview layout and reconciles
+its panels with the saved tabs.
 
-The saved `dashboard-widgets` localStorage value is still a bare array. Loading retains
-unknown widget records, and layout import accepts unknown string types and preserves their
-configuration. If a type is unavailable, the placeholder displays its type while leaving the
-saved record intact. A versioned workspace file, tab persistence, and dockview are later
-workspace work; they are not implemented by these registries.
+Each dashboard owns a Gridview tile layout. `DashboardTiles.vue` composes the tile view from
+`useDashboardTileLayout` (Gridview restore, panel synchronization, and placement),
+`useDashboardCanvas` (canvas sizing, zoom, and pan), `useDashboardCanvasResize` (pointer and
+sash resizing), and `useDashboardTilePersistence` (serialized tile state). Widget records remain
+separate from their Gridview layout, and widget types remain open strings.
+
+The workspace store persists a versioned workspace document through Electron workspace IPC, with
+localStorage used in browser development. Legacy widget arrays are migrated and retained as a
+one-time backup. Unknown widget types remain in saved layouts and render through `MissingWidget.vue`
+until their contribution is registered again.
 
 ## Extension rules and current limits
 
@@ -154,13 +168,13 @@ status and a log-refresh revision for the file manager to observe.
   import paths and checks this rule for alias and relative imports; it is a development
   guardrail, not a runtime security boundary.
 - Register UI through `ctx` and return cleanup functions for registrations. Avoid adding
-  feature-specific imports to `NavBar.vue`, `DashboardGrid.vue`, or `App.vue`.
+  feature-specific imports to `NavBar.vue`, `WorkspaceView.vue`, or `App.vue`.
 - Do not give feature code the generic Electron IPC channel. The preload exposes grouped
   `backend`, `files`, and `daq` methods; `ctx.electron` currently exposes only `openFile`.
 - Built-in feature discovery is eager and bundled. There is no install/enable/disable flow,
   external UI loader, backend plugin loader, API compatibility gate, or plugin safe mode yet.
-- `views` is part of the SDK and has a registry, but the shell does not currently host
-  registered views. `manifest` types are also preparatory and are not consumed at runtime.
+- The shell hosts registered views as workspace tabs. `manifest` types remain preparatory and
+  are not consumed by an external plugin loader at runtime.
 - `ctx.electron.openFile` is a narrow API surface, not per-plugin permission enforcement.
   External plugins remain future work and require their own lifecycle and security design.
 

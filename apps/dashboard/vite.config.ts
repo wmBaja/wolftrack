@@ -24,7 +24,7 @@ export default defineConfig({
 
   plugins: [
     vue(),
-    vueDevTools(),
+    ...(process.env.WOLFTRACK_BROWSER_TEST === '1' ? [] : [vueDevTools()]),
     tailwindcss(),
     // Use the electron plugin, which will build the main and preload scripts
     ...(process.env.WOLFTRACK_BROWSER_TEST === '1' ? [] : [electron([

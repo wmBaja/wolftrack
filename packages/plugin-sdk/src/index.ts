@@ -7,7 +7,6 @@ export interface WidgetContribution {
   type: string
   title: string
   component: unknown
-  defaults: { w: number; h: number; minW: number; minH: number }
   icon?: string
 }
 
@@ -15,6 +14,7 @@ export interface ViewContribution {
   id: string
   title: string
   component: unknown
+  pluginId?: string
   icon?: string
 }
 
@@ -28,12 +28,17 @@ export interface PanelContribution {
   icon?: string
 }
 
+export type CommandContext =
+  | { kind: 'dashboard' }
+  | { kind: 'view'; viewType: string }
+
 export interface CommandContribution {
   id: string
   title: string
   icon?: string
   order?: number
-  run: (context: { x: number; y: number; w: number; h: number }) => void | Promise<void>
+  context?: CommandContext
+  run: (context: { tabId?: string }) => void | Promise<void>
 }
 
 export interface PluginManifest {
