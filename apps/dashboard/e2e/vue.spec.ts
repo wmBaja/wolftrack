@@ -229,9 +229,14 @@ test('resizes a single widget from its border and restores the canvas size', asy
 
   const restoredPanel = page.locator('.tile-panel')
   await restoredViewport.evaluate((element) => element.scrollTo({ left: element.scrollWidth, top: element.scrollHeight }))
+  await expect.poll(() => restoredViewport.evaluate((element) => ({
+    atRight: element.scrollLeft >= element.scrollWidth - element.clientWidth - 1,
+    atBottom: element.scrollTop >= element.scrollHeight - element.clientHeight - 1,
+  }))).toEqual({ atRight: true, atBottom: true })
   bounds = await restoredPanel.boundingBox()
   expect(bounds).not.toBeNull()
   await page.mouse.move(bounds!.x + bounds!.width - 28, bounds!.y + bounds!.height / 2)
+  await expect(page.locator('.dashboard-tiles-container')).toHaveAttribute('data-canvas-resize-hover', 'width')
   await page.mouse.down()
   await page.mouse.move(bounds!.x + bounds!.width - 160, bounds!.y + bounds!.height / 2, { steps: 8 })
   await page.mouse.up()
