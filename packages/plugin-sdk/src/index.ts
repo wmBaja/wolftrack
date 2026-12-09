@@ -101,6 +101,12 @@ export interface PluginContext {
   panels: { register: (contribution: PanelContribution) => () => void }
   commands: { register: (contribution: CommandContribution) => () => void }
   data: PluginDataContext
+  storage: {
+    get: <T>(key: string) => T | undefined
+    set: <T>(key: string, value: T) => void
+    remove: (key: string) => void
+  }
+  backend: { fetch: (path: string, init?: RequestInit) => Promise<Response> }
   electron: { openFile: (filters: Array<{ name: string; extensions: string[] }>) => Promise<string | null> }
 }
 

@@ -107,6 +107,7 @@ components and feature UI live beside that entry point:
 | Feature | Contributions today |
 | --- | --- |
 | `charts` | `base` and `chart` widget types; the “Add Chart Widget” command |
+| `signal-statistics` | Statistics widget and view; feature-scoped signal selection; authenticated summary request |
 | `data-source` | Toolbar configuration and logging controls; connection lifecycle overlay |
 | `export` | Export toolbar panel |
 | `file-manager` | Left-side file-manager toolbar control; log-window control in the dashboard |
@@ -137,6 +138,9 @@ load external code, enforce plugin permissions, or isolate plugin code.
 
 `ctx.data.availableSignals()` returns signal descriptors with IDs, names, and units. The SDK
 contracts are type-only and do not make the dashboard a runtime external-plugin framework.
+The context also provides feature-scoped JSON storage and authenticated requests limited to
+the feature's `/api/<feature-id>` backend namespace. See the [plugin author guide](../../docs/plugin-author-guide.md)
+for the frontend and backend context draft and its limits.
 
 ## Workspace and tile layout
 

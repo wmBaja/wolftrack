@@ -22,6 +22,8 @@ from api.logfile import router as logfile_router
 from api.dbc import router as dbc_router
 from api.export import router as export_router
 from core.dbc_manager import DBCManager
+from core.backend_context import BackendContext
+from features import signal_statistics
 from security import ALLOWED_ORIGINS, BackendSecurityMiddleware, backend_token, is_loopback_host
 
 load_dotenv()
@@ -60,6 +62,7 @@ async def lifespan(app: FastAPI):
     yield
     
     # Stop cleanly
+    await app.state.backend_context.cleanup()
     log_query_service.stop()
     if getattr(app.state, 'pipeline_manager', None):
         await app.state.pipeline_manager.stop()
@@ -78,6 +81,18 @@ app.add_middleware(
 
 for feature_router in (config_router, live_source_router, logfile_router, dbc_router, export_router):
     app.include_router(feature_router)
+
+backend_context = BackendContext(
+    dbc_provider=lambda: (
+        app.state.dbc_manager.get_active_dbc()
+        if getattr(app.state, "dbc_manager", None)
+        else None
+    ),
+    log_queries=log_query_service,
+)
+app.state.backend_context = backend_context
+signal_statistics.activate(backend_context)
+backend_context.mount_routes(app)
 
 if __name__ == "__main__":
     host = config.fastapi.host
