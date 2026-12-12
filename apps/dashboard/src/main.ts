@@ -1,4 +1,5 @@
 import { createApp } from 'vue'
+import * as Vue from 'vue'
 import { createPinia } from 'pinia'
 import ContextMenu from '@imengyu/vue3-context-menu'
 import '@imengyu/vue3-context-menu/lib/vue3-context-menu.css'
@@ -7,6 +8,9 @@ import App from './App.vue'
 import router from './router/index.ts'
 import './main.css'
 import { activateFeatures } from './shell/pluginContext'
+import { loadExternalPlugins } from './shell/externalPlugins'
+
+;(globalThis as typeof globalThis & { __WOLFTRACK_VUE__?: typeof Vue }).__WOLFTRACK_VUE__ = Vue
 
 const app = createApp(App)
 
@@ -17,7 +21,7 @@ app.use(createPinia())
 app.use(router)
 app.use(ContextMenu)
 
-app.mount('#app')
+void loadExternalPlugins().finally(() => app.mount('#app'))
 
 // Add scrollbar fade effect
 let scrollTimeout: number

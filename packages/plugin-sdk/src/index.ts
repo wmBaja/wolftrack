@@ -7,6 +7,7 @@ export interface WidgetContribution {
   type: string
   title: string
   component: unknown
+  pluginId?: string
   icon?: string
 }
 
@@ -45,8 +46,8 @@ export interface PluginManifest {
   id: string
   name: string
   version: string
-  engines?: { dashboardApi?: string; visualizerApi?: string }
-  ui?: string
+  engines: { dashboardApi: string; visualizerApi: string }
+  ui: { entry: string; css?: string }
   backend?: string
   contributes?: {
     widgets?: string[]
@@ -55,6 +56,11 @@ export interface PluginManifest {
     commands?: string[]
   }
   permissions?: Array<'data:read' | 'storage' | 'backend'>
+}
+
+export interface InstalledPlugin extends PluginManifest {
+  enabled: boolean
+  location: string
 }
 
 export interface SignalDescriptor {

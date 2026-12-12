@@ -17,4 +17,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   daq: {
     discoverServices: () => ipcRenderer.invoke('discover-daq-services'),
   },
+  plugins: {
+    list: () => ipcRenderer.invoke('plugins:list'),
+    install: () => ipcRenderer.invoke('plugins:choose-install'),
+    loadUnpacked: () => ipcRenderer.invoke('plugins:load-unpacked'),
+    setEnabled: (id, enabled) => ipcRenderer.invoke('plugins:set-enabled', id, enabled),
+    uninstall: (id) => ipcRenderer.invoke('plugins:uninstall', id),
+  },
 })

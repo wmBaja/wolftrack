@@ -16,7 +16,10 @@
     "type-check": "vue-tsc --build",
     "lint": "eslint .",
     "format": "prettier --write src/",
-    "electron:build": "node build.js"
+    "electron:build": "node build.js",
+    "build:sample-plugin": "npm run build --prefix plugins/sample-plugin",
+    "pack-plugin": "node scripts/pack-plugin.mjs",
+    "test:plugin-archive": "node --test electron/pluginArchive.check.mjs"
   },
   "build": {
     "appId": "com.packMotorsportsBaja.wolftrack",

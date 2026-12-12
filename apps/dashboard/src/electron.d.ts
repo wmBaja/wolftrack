@@ -22,6 +22,16 @@ declare global {
         popoutConfig: () => Promise<{ enabled: boolean; url: string }>
       }
       daq: { discoverServices: () => Promise<DaqDiscoveryService[]> }
+      plugins: {
+        list: () => Promise<{ safeMode: boolean; plugins: Array<{
+          id: string; version: string; path: string; enabled: boolean; unpacked?: boolean
+          manifest?: import('@wolftrack/plugin-sdk').PluginManifest; manifestError?: string
+        }> }>
+        install: () => Promise<{ id: string; version: string; enabled: boolean } | null>
+        loadUnpacked: () => Promise<{ id: string; version: string; enabled: boolean } | null>
+        setEnabled: (id: string, enabled: boolean) => Promise<boolean>
+        uninstall: (id: string) => Promise<boolean>
+      }
     } | undefined
   }
 }
