@@ -1,23 +1,10 @@
 import { defineComponent, h } from 'vue'
 import type { FeatureActivate } from '@wolftrack/plugin-sdk'
 import { useWidgetStore } from '@/core/stores/widgetStore'
-import SignalStatisticsPanel from './SignalStatisticsPanel.vue'
+import SignalStatisticsWidget from './SignalStatisticsWidget.vue'
 import SignalStatisticsView from './SignalStatisticsView.vue'
 
 export const activate: FeatureActivate = (ctx) => {
-  const StatisticsWidget = defineComponent({
-    name: 'SignalStatisticsWidget',
-    props: { widgetId: { type: String, required: true } },
-    setup(props) {
-      return () => h(SignalStatisticsPanel, {
-        data: ctx.data,
-        storage: ctx.storage,
-        backend: ctx.backend,
-        storageKey: `widget:${props.widgetId}:signals`,
-        title: 'Signal Statistics',
-      })
-    },
-  })
   const StatisticsView = defineComponent({
     name: 'SignalStatisticsView',
     setup() {
@@ -31,7 +18,18 @@ export const activate: FeatureActivate = (ctx) => {
   const removeWidget = ctx.widgets.register({
     type: 'signal-statistics',
     title: 'Signal Statistics',
-    component: StatisticsWidget,
+    component: defineComponent({
+      name: 'SignalStatisticsWidget',
+      props: { widgetId: { type: String, required: true } },
+      setup(props) {
+        return () => h(SignalStatisticsWidget, {
+          widgetId: props.widgetId,
+          data: ctx.data,
+          storage: ctx.storage,
+          backend: ctx.backend,
+        })
+      },
+    }),
     icon: '∑',
   })
   const removeView = ctx.views.register({
@@ -47,7 +45,7 @@ export const activate: FeatureActivate = (ctx) => {
     icon: '∑',
     order: 20,
     context: { kind: 'dashboard' },
-    run: ({ tabId }) => { useWidgetStore().addWidget('signal-statistics', tabId) },
+    run: ({ tabId }) => { useWidgetStore().addWidget('signal-statistics', tabId, 'Signal Statistics') },
   })
   return () => { removeWidget(); removeView(); removeCommand() }
 }

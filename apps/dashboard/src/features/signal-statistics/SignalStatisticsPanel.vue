@@ -7,7 +7,7 @@ const props = defineProps<{
   storage: PluginContext['storage']
   backend: PluginContext['backend']
   storageKey: string
-  title: string
+  title?: string
 }>()
 
 interface Statistic {
@@ -67,11 +67,13 @@ onMounted(() => {
   void refresh()
   void loadStatistics()
 })
+
+defineExpose({ refresh: loadStatistics })
 </script>
 
 <template>
   <section class="statistics-panel">
-    <h2>{{ title }}</h2>
+    <h2 v-if="title">{{ title }}</h2>
     <label class="statistics-panel__label">
       Signals
       <select multiple :value="selected" @change="updateSelection">
