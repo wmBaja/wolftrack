@@ -1,5 +1,6 @@
 """Narrow backend API offered to built-in features and future plugins."""
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -9,11 +10,13 @@ from fastapi import APIRouter
 class BackendContext:
     """Read-only backend queries plus namespaced route and cleanup registration."""
 
-    def __init__(self, dbc_provider: Callable[[], Any], log_queries: Any) -> None:
+    def __init__(self, dbc_provider: Callable[[], Any], log_queries: Any, namespace: str | None = None) -> None:
         self._dbc_provider = dbc_provider
         self._log_queries = log_queries
         self._router = APIRouter()
         self._cleanup_callbacks: list[Callable[[], Any]] = []
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._namespace = namespace
 
     def available_signals(self) -> list[dict[str, str]]:
         dbc = self._dbc_provider()
@@ -46,18 +49,42 @@ class BackendContext:
             raise ValueError("Feature route paths must be absolute paths without traversal")
         if method.upper() not in {"GET", "POST", "PUT", "DELETE"}:
             raise ValueError("Unsupported feature route method")
-        self._router.add_api_route(
-            f"/api/{feature_id}{path}", endpoint, methods=[method.upper()]
-        )
+        prefix = self._namespace if self._namespace is not None else f"/api/{feature_id}"
+        self._router.add_api_route(f"{prefix}{path}", endpoint, methods=[method.upper()])
+
+    def register_plugin_route(self, method: str, path: str, endpoint: Callable[..., Any]) -> None:
+        """Register an endpoint inside this plugin's private sub-application."""
+        if self._namespace is None:
+            raise RuntimeError("Plugin routes require a plugin-scoped context")
+        if method.upper() != "GET":
+            raise ValueError("Backend plugin routes are read-only and must use GET")
+        self.register_route("plugin", method, path, endpoint)
 
     def on_cleanup(self, callback: Callable[[], Any]) -> None:
         self._cleanup_callbacks.append(callback)
+
+    def create_task(self, coroutine: Any) -> asyncio.Task[Any]:
+        """Start plugin background work and guarantee cancellation on cleanup."""
+        task = asyncio.create_task(coroutine)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    def track_subscription(self, unsubscribe: Callable[[], Any]) -> None:
+        """Register a subscription's cleanup callback with this feature."""
+        self.on_cleanup(unsubscribe)
 
     def mount_routes(self, app: Any) -> None:
         """Mount registered routes into the host application."""
         app.include_router(self._router)
 
     async def cleanup(self) -> None:
+        tasks = tuple(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._tasks.clear()
         for callback in reversed(self._cleanup_callbacks):
             result = callback()
             if hasattr(result, "__await__"):

@@ -27,8 +27,8 @@ declare global {
           id: string; version: string; path: string; enabled: boolean; unpacked?: boolean
           manifest?: import('@wolftrack/plugin-sdk').PluginManifest; manifestError?: string
         }> }>
-        install: () => Promise<{ id: string; version: string; enabled: boolean } | null>
-        loadUnpacked: () => Promise<{ id: string; version: string; enabled: boolean } | null>
+        install: () => Promise<{ id: string; version: string; enabled: boolean; backend?: boolean; name?: string } | null>
+        loadUnpacked: () => Promise<{ id: string; version: string; enabled: boolean; backend?: boolean; name?: string } | null>
         setEnabled: (id: string, enabled: boolean) => Promise<boolean>
         uninstall: (id: string) => Promise<boolean>
       }

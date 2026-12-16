@@ -2,6 +2,17 @@ import asyncio
 import warnings
 import os
 import sys
+if "--check-plugin-imports" in sys.argv:
+    import importlib
+
+    requested = sys.argv[sys.argv.index("--check-plugin-imports") + 1:]
+    try:
+        for module_name in requested:
+            importlib.import_module(module_name)
+    except Exception as error:
+        print(f"Plugin import check failed for {module_name}: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
+    raise SystemExit(0)
 
 if sys.platform == 'win32':
     warnings.filterwarnings("ignore", message="Proactor event loop does not implement add_reader.*", category=RuntimeWarning)
@@ -25,6 +36,7 @@ from core.dbc_manager import DBCManager
 from core.backend_context import BackendContext
 from features import signal_statistics
 from security import ALLOWED_ORIGINS, BackendSecurityMiddleware, backend_token, is_loopback_host
+from plugin_loader import BackendPluginLoader
 
 load_dotenv()
 config = AppConfig.from_env()
@@ -58,16 +70,26 @@ async def lifespan(app: FastAPI):
     
     if app.state.pipeline_manager.has_source():
         await app.state.pipeline_manager.start()
+
+    app.state.plugin_loader = plugin_loader
+    await app.state.plugin_loader.load_enabled()
     
     yield
     
     # Stop cleanly
     await app.state.backend_context.cleanup()
+    if getattr(app.state, "plugin_loader", None):
+        await app.state.plugin_loader.cleanup()
     log_query_service.stop()
     if getattr(app.state, 'pipeline_manager', None):
         await app.state.pipeline_manager.stop()
 
 app = FastAPI(lifespan=lifespan)
+plugin_loader = BackendPluginLoader(
+    dbc_provider=lambda: app.state.dbc_manager.get_active_dbc()
+    if getattr(app.state, "dbc_manager", None) else None,
+    log_queries=log_query_service,
+)
 app.state.auth_token = AUTH_TOKEN
 app.add_middleware(BackendSecurityMiddleware, token=AUTH_TOKEN)
 
@@ -81,6 +103,25 @@ app.add_middleware(
 
 for feature_router in (config_router, live_source_router, logfile_router, dbc_router, export_router):
     app.include_router(feature_router)
+
+
+@app.post("/api/system/plugins/{plugin_id}/load")
+async def load_backend_plugin(plugin_id: str):
+    loaded = await app.state.plugin_loader.load_from_state(plugin_id)
+    if not loaded:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="Enabled backend plugin not found")
+    return {"id": plugin_id, "loaded": True}
+
+
+@app.post("/api/system/plugins/{plugin_id}/unload")
+async def unload_backend_plugin(plugin_id: str):
+    unloaded = await app.state.plugin_loader.unload(plugin_id)
+    return {"id": plugin_id, "loaded": False, "unloaded": unloaded}
+
+
+app.mount("/api/plugins", plugin_loader.dispatcher)
 
 backend_context = BackendContext(
     dbc_provider=lambda: (

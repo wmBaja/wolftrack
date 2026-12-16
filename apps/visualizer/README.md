@@ -20,8 +20,16 @@ Built-in backend features receive the narrow `BackendContext` from
 `src/core/backend_context.py`. It exposes read-only signal descriptors, DBC signal lookup,
 log status and exact log statistics, namespaced route registration, and shutdown cleanup
 hooks. Feature code does not receive `PipelineManager`, the FastAPI app, or raw cantools
-objects. The bundled `signal-statistics` feature is the v0 reference; external backend
-plugin loading is not implemented. See the [plugin author guide](../../docs/plugin-author-guide.md).
+objects. The bundled `signal-statistics` feature is the v0 reference. External backend
+packages export `activate(context)`, register routes with `context.register_plugin_route(method,
+path, endpoint)`, and may register cleanup hooks, background tasks, or subscription cleanup.
+Enabled packages are read from the state file named by `WOLFTRACK_PLUGIN_STATE` and served under
+`/api/plugins/<id>`. See the [plugin author guide](../../docs/plugin-author-guide.md).
+
+`plugin-import-allowlist.txt` is the backend plugin import contract for packaged builds. CI
+imports every listed module inside the frozen executable and starts a sample plugin package on
+Linux, Windows, and macOS. Plugins must use only these modules and the standard-library modules
+listed there; adding a dependency requires a core backend change.
 
 ## Launch and packaging
 

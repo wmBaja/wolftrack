@@ -25,9 +25,8 @@ function and unregister every contribution when the feature is deactivated.
 
 Features cannot use this context to access Pinia stores, raw live-data buffers,
 Electron IPC, arbitrary filesystem access, or another feature's components.
-The current built-in context is an architectural boundary, not a security
-sandbox; no external code should be loaded until the later loader and permission
-work is complete.
+External plugins are trusted team code loaded in the renderer process; the
+context boundary and permissions are not a security sandbox.
 
 ## Backend context v0
 
@@ -46,9 +45,22 @@ under `/api/<feature_id>` and runs registered cleanup hooks during shutdown.
 Backend features cannot access `PipelineManager`, WebSocket internals, mutable
 DBC state, raw cantools objects, or the FastAPI application/router. Route
 registration is the only way to add an HTTP endpoint. Keep endpoints read-only
-unless a later API version explicitly grants another capability. Backend
-contexts are currently wired for the bundled reference feature; loading external
-Python code is not implemented yet.
+unless a later API version explicitly grants another capability.
+
+External backend packages are loaded from the enabled entries in Electron's plugin
+state file. The backend entry in `manifest.json` points to a Python package entry
+file (usually `backend/__init__.py`). That module must export `activate(context)`.
+Register routes with `context.register_plugin_route(method, path, endpoint)`;
+the host exposes them under `/api/plugins/<plugin-id>`. A plugin should return a
+cleanup function or register `on_cleanup` callbacks for resources it owns. Use
+`create_task()` for background tasks and `track_subscription()` for subscriptions
+so the host can clean them up.
+
+Backend plugin imports are limited to the modules in
+`apps/visualizer/plugin-import-allowlist.txt`. The backend loads trusted team code
+in-process, so plugin code has the same process privileges as WolfTrack. Installing,
+enabling, disabling, or removing a backend component asks to restart WolfTrack
+because Python modules cannot be safely unloaded while preserving the DAQ session.
 
 ## Reference feature
 

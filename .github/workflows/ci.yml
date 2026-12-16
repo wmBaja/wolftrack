@@ -70,7 +70,15 @@ jobs:
         run: uv run ruff check src tests
       - name: Build backend
         working-directory: apps/visualizer
-        run: uv run pyinstaller --name wolftrack-visualizer --onedir --noconfirm --clean --paths src src/app.py
+        run: uv run python scripts/build_backend.py
+      - name: Check plugin import allowlist in frozen backend
+        shell: bash
+        working-directory: apps/visualizer
+        run: python scripts/check_frozen_plugin_imports.py "dist/wolftrack-visualizer/wolftrack-visualizer${{ runner.os == 'Windows' && '.exe' || '' }}"
+      - name: Smoke test backend plugin in frozen executable
+        shell: bash
+        working-directory: apps/visualizer
+        run: python scripts/check_frozen_plugin_smoke.py "dist/wolftrack-visualizer/wolftrack-visualizer${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: Upload backend artifact
         uses: actions/upload-artifact@v6
         with:
