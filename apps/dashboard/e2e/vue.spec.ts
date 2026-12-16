@@ -30,10 +30,14 @@ test('installs and activates a plugin with a reactive widget and view', async ({
   ]))
   const packageFiles = unpackPluginArchive(archive)
   const plugin = JSON.parse(packageFiles.get('manifest.json')!.toString())
+  await page.route('**/api/version', (route) => route.fulfill({
+    json: { version: '1.1.2', visualizerApi: '1.0.0' },
+  }))
   await page.addInitScript((manifest) => {
     let enabled = localStorage.getItem('e2e-plugin-enabled') === 'true'
     let installed = localStorage.getItem('e2e-plugin-installed') === 'true'
     window.electronAPI = {
+      backend: { getPort: async () => 8000, getAuthToken: async () => '' },
       plugins: {
         list: async () => ({ safeMode: false, plugins: installed ? [{ id: manifest.id, version: manifest.version, path: '/sample', enabled, manifest }] : [] }),
         install: async () => { installed = true; localStorage.setItem('e2e-plugin-installed', 'true'); return { id: manifest.id, version: manifest.version, enabled: false } },
@@ -72,9 +76,13 @@ test('contains a plugin component error inside its widget boundary', async ({ pa
     engines: { dashboardApi: '^1.0.0', visualizerApi: '^1.0.0' },
     ui: { entry: 'ui/index.mjs' }, contributes: { widgets: ['broken-plugin/fails'] }, permissions: [],
   }
+  await page.route('**/api/version', (route) => route.fulfill({
+    json: { version: '1.1.2', visualizerApi: '1.0.0' },
+  }))
   await page.addInitScript((pluginManifest) => {
     let enabled = false
     window.electronAPI = {
+      backend: { getPort: async () => 8000, getAuthToken: async () => '' },
       plugins: {
         list: async () => ({ safeMode: false, plugins: [{ id: pluginManifest.id, version: pluginManifest.version, path: '/broken', enabled, manifest: pluginManifest }] }),
         install: async () => ({ id: pluginManifest.id, version: pluginManifest.version, enabled: false }),
