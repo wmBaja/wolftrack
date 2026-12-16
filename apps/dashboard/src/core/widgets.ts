@@ -17,13 +17,13 @@ function generateUniqueId(): string {
   return `widget-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
 }
 
-export function createWidget(type: string): Widget {
+export function createWidget(type: string, title?: string): Widget {
   const id = generateUniqueId()
 
   return {
     i: id,
     type,
-    title: `${type.charAt(0).toUpperCase() + type.slice(1)} Widget`,
+    title: title ?? `${type.charAt(0).toUpperCase() + type.slice(1)} Widget`,
     config: {},
     signals: [],
     createdAt: Date.now(),

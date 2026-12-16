@@ -39,6 +39,9 @@ queries through core services.
 
 The plugin SDK currently defines TypeScript contribution contracts. Built-in features
 use those contracts, while loading third-party plugins remains future work.
+The internal `signal-statistics` feature is the reference implementation for widget, view,
+data, storage, and backend route contributions. Its initial context contract is documented in
+the [plugin author guide](docs/plugin-author-guide.md).
 
 ## Development
 

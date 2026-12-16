@@ -1,6 +1,6 @@
 import type { FeatureActivate } from '@wolftrack/plugin-sdk'
 import { defineComponent, h } from 'vue'
-import BaseWidget from './components/BaseWidget.vue'
+import BaseWidget from '@/core/components/BaseWidget.vue'
 import ChartWidget from './components/ChartWidget.vue'
 
 export const activate: FeatureActivate = (ctx) => {

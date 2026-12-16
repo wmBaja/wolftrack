@@ -6,6 +6,8 @@ apps/dashboard/dist-electron/
 apps/dashboard/release/
 apps/dashboard/backend/
 apps/dashboard/coverage/
+apps/dashboard/plugins/*/dist/
+*.wtplugin
 apps/dashboard/test-results/
 apps/dashboard/playwright-report/
 apps/dashboard/.vscode/*

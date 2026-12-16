@@ -20,7 +20,7 @@ try {
 
     // Build the standalone backend directory. Local timing showed this starts
     // faster than --onefile, which extracts the same payload on every launch.
-    runCommand('uv run pyinstaller --name wolftrack-visualizer --onedir --noconfirm --clean --paths src src/app.py', visualizerDir);
+    runCommand('uv run python scripts/build_backend.py', visualizerDir);
 
     console.log("\n=== Copying Backend to Electron Resources ===");
 

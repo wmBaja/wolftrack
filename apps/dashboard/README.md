@@ -107,6 +107,7 @@ components and feature UI live beside that entry point:
 | Feature | Contributions today |
 | --- | --- |
 | `charts` | `base` and `chart` widget types; the “Add Chart Widget” command |
+| `signal-statistics` | Statistics widget and view; feature-scoped signal selection; authenticated summary request |
 | `data-source` | Toolbar configuration and logging controls; connection lifecycle overlay |
 | `export` | Export toolbar panel |
 | `file-manager` | Left-side file-manager toolbar control; log-window control in the dashboard |
@@ -137,6 +138,9 @@ load external code, enforce plugin permissions, or isolate plugin code.
 
 `ctx.data.availableSignals()` returns signal descriptors with IDs, names, and units. The SDK
 contracts are type-only and do not make the dashboard a runtime external-plugin framework.
+The context also provides feature-scoped JSON storage and authenticated requests limited to
+the feature's `/api/<feature-id>` backend namespace. See the [plugin author guide](../../docs/plugin-author-guide.md)
+for the frontend and backend context draft and its limits.
 
 ## Workspace and tile layout
 
@@ -171,10 +175,12 @@ status and a log-refresh revision for the file manager to observe.
   feature-specific imports to `NavBar.vue`, `WorkspaceView.vue`, or `App.vue`.
 - Do not give feature code the generic Electron IPC channel. The preload exposes grouped
   `backend`, `files`, and `daq` methods; `ctx.electron` currently exposes only `openFile`.
-- Built-in feature discovery is eager and bundled. There is no install/enable/disable flow,
-  external UI loader, backend plugin loader, API compatibility gate, or plugin safe mode yet.
-- The shell hosts registered views as workspace tabs. `manifest` types remain preparatory and
-  are not consumed by an external plugin loader at runtime.
+- Built-in feature discovery is eager and bundled. External plugins can be installed from a
+  `.wtplugin` archive or loaded unpacked in development, and the shell checks their dashboard
+  and running visualizer API versions before enabling them.
+- Backend plugin packages load from the persisted enabled-plugin state and serve routes under
+  `/api/plugins/<id>`. Changes to a backend plugin require confirming an app restart because it
+  drops the live DAQ connection.
 - `ctx.electron.openFile` is a narrow API surface, not per-plugin permission enforcement.
   External plugins remain future work and require their own lifecycle and security design.
 
