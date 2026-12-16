@@ -57,7 +57,11 @@ with tempfile.TemporaryDirectory(prefix="wolftrack-plugin-smoke-") as temporary:
         while time.monotonic() < deadline:
             line = process.stdout.readline()
             if not line:
-                raise RuntimeError(f"Backend exited before startup (code {process.poll()})")
+                process.wait(timeout=5)
+                details = process.stderr.read()
+                raise RuntimeError(
+                    f"Backend exited before startup (code {process.returncode}): {details.strip()}"
+                )
             if line.startswith("WOLFTRACK_WS_PORT="):
                 marker = line.strip()
                 break

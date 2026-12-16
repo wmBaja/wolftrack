@@ -58,11 +58,10 @@ class PluginDispatcher:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        root_path = scope.get("root_path", "").rstrip("/")
-        if root_path.endswith("/api/plugins"):
-            path = "/" + path.lstrip("/")
-        else:
+        if path.startswith("/api/plugins/"):
             path = path.removeprefix("/api/plugins/")
+        elif path == "/api/plugins":
+            path = ""
         parts = path.lstrip("/").split("/", 1)
         plugin_id = parts[0]
         app = self.apps.get(plugin_id)
