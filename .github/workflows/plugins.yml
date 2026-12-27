@@ -53,14 +53,19 @@ jobs:
             echo "plugin_release=false" >> "$GITHUB_OUTPUT"
           else
             base="${{ github.event.pull_request.base.sha || github.event.before }}"
-            ids="$(git diff --name-only "$base" "$GITHUB_SHA" -- apps/dashboard/plugins/ | awk -F/ 'NF > 3 { print $4 }' | sort -u | tr '\n' ' ')"
+            ids="$(git diff --name-only "$base" "$GITHUB_SHA" -- apps/dashboard/plugins/ | awk -F/ 'NF > 4 { print $4 }' | sort -u | tr '\n' ' ')"
             echo "plugin_release=false" >> "$GITHUB_OUTPUT"
           fi
           for id in $ids; do
             [[ "$id" =~ ^[a-z0-9][a-z0-9-]{1,62}$ ]] || { echo "Invalid plugin id: $id"; exit 1; }
             [[ -f "apps/dashboard/plugins/$id/package.json" ]] || { echo "Unknown plugin: $id"; exit 1; }
           done
-          [[ -n "$ids" ]] || { echo 'No plugin changes found'; exit 1; }
+          if [[ -z "$ids" ]]; then
+            echo 'run_plugin=false' >> "$GITHUB_OUTPUT"
+            echo 'plugin_release=false' >> "$GITHUB_OUTPUT"
+            echo 'No plugin source changes found; skipping package build.'
+            exit 0
+          fi
           echo "run_plugin=true" >> "$GITHUB_OUTPUT"
           echo "ids=$ids" >> "$GITHUB_OUTPUT"
       - name: Install workspace dependencies

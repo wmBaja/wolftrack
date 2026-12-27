@@ -53,7 +53,7 @@ test('installs and activates a plugin with a reactive widget and view', async ({
   }))
   await page.goto('/')
   await page.getByRole('button', { name: 'Manage plugins' }).click()
-  await page.getByRole('button', { name: 'Install .wtplugin' }).click()
+  await page.getByRole('button', { name: 'Install/update .wtplugin' }).click()
   await expect(page.getByText('Sample Plugin')).toBeVisible()
   await page.getByRole('button', { name: 'Enable' }).click()
   await page.getByRole('button', { name: 'Close plugin manager' }).click()
