@@ -5,6 +5,8 @@ import { createPluginContext, disposePluginContext } from './pluginContext'
 import { getVisualizerBase, visualizerFetch } from '@/core/backendClient'
 
 export interface PluginState extends InstalledPlugin {
+  previousVersions?: Array<{ version: string; path: string }>
+  configuredEnabled?: boolean
   status: 'enabled' | 'disabled' | 'error'
   error?: string
 }
@@ -84,7 +86,7 @@ export async function loadExternalPlugins() {
   const states: PluginState[] = []
   for (const item of installed.plugins) {
     if (item.manifestError) {
-      states.push({ ...item, id: item.id, name: item.id, version: item.version, engines: { dashboardApi: '', visualizerApi: '' }, ui: { entry: '' }, location: item.path, status: 'error', error: item.manifestError })
+      states.push({ ...item, id: item.id, name: item.id, version: item.version, previousVersions: item.previousVersions, configuredEnabled: item.enabled, engines: { dashboardApi: '', visualizerApi: '' }, ui: { entry: '' }, location: item.path, status: 'error', error: item.manifestError })
       continue
     }
     let manifest: PluginManifest
@@ -95,16 +97,39 @@ export async function loadExternalPlugins() {
         throw new Error('Plugin API version is incompatible with this WolfTrack version')
       }
       if (installed.safeMode || !item.enabled) {
-        states.push({ ...manifest, location: item.path, enabled: false, status: 'disabled' })
+        states.push({ ...manifest, previousVersions: item.previousVersions, configuredEnabled: item.enabled, location: item.path, enabled: false, status: 'disabled' })
         continue
       }
       await activatePlugin(manifest)
-      states.push({ ...manifest, location: item.path, enabled: true, status: 'enabled' })
+      states.push({ ...manifest, previousVersions: item.previousVersions, configuredEnabled: item.enabled, location: item.path, enabled: true, status: 'enabled' })
     } catch (error) {
-      states.push({ ...item.manifest, id: item.id, name: item.manifest?.name ?? item.id,
-        version: item.version, engines: item.manifest?.engines ?? { dashboardApi: '', visualizerApi: '' },
-        ui: item.manifest?.ui ?? { entry: '' }, location: item.path, enabled: false,
-        status: 'error', error: error instanceof Error ? error.message : String(error) })
+      let recovered = false
+      if (!installed.safeMode && item.enabled && item.previousVersions?.length) {
+        try {
+          const didRollback = await window.electronAPI.plugins.rollback(item.id)
+          if (didRollback) {
+            const restored = await window.electronAPI.plugins.list()
+            const restoredItem = restored.plugins.find((candidate) => candidate.id === item.id)
+            if (!restoredItem?.manifest) throw new Error('Previous plugin version is unavailable')
+            const restoredManifest = validatePluginManifest(restoredItem.manifest)
+            await activatePlugin(restoredManifest)
+            recovered = true
+            states.push({ ...restoredManifest, previousVersions: restoredItem.previousVersions,
+              configuredEnabled: restoredItem.enabled, location: restoredItem.path, enabled: true, status: 'enabled',
+              error: `Update failed; restored version ${restoredManifest.version}.` })
+          }
+        } catch (rollbackError) {
+          error = new Error(`${error instanceof Error ? error.message : String(error)}; automatic rollback failed: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`)
+        }
+      }
+      if (!recovered) {
+        states.push({ ...item.manifest, id: item.id, name: item.manifest?.name ?? item.id,
+          version: item.version, previousVersions: item.previousVersions,
+          configuredEnabled: item.enabled,
+          engines: item.manifest?.engines ?? { dashboardApi: '', visualizerApi: '' },
+          ui: item.manifest?.ui ?? { entry: '' }, location: item.path, enabled: false,
+          status: 'error', error: error instanceof Error ? error.message : String(error) })
+      }
     }
   }
   externalPlugins.value = states
@@ -123,7 +148,7 @@ export async function setPluginEnabled(id: string, enabled: boolean) {
   const next = await window.electronAPI!.plugins.setEnabled(id, enabled)
   if (!next) deactivatePlugin(id)
   externalPlugins.value = externalPlugins.value.map((plugin) => plugin.id === id
-    ? { ...plugin, enabled: next, status: next ? plugin.status : 'disabled', error: next ? plugin.error : undefined }
+    ? { ...plugin, enabled: next, configuredEnabled: next, status: next ? plugin.status : 'disabled', error: next ? plugin.error : undefined }
     : plugin)
   if (next) await loadExternalPlugins()
 }

@@ -1,6 +1,10 @@
 # Dashboard plugins
 
-Plugins are trusted JavaScript modules. The sample plugin is the starting template and demonstrates a widget, a view, a Vue template using `ref` and `computed`, and plugin-owned CSS.
+Plugins are trusted team-authored modules. The sample plugin demonstrates a
+widget, a view, a Vue template using `ref` and `computed`, and plugin-owned CSS.
+See the [plugin author guide](../../../docs/plugin-author-guide.md) for context
+contracts, backend plugins, testing, checksums, release tags, API versioning,
+and the changelog convention.
 
 ## Build and package
 
@@ -11,7 +15,12 @@ npm run build:sample-plugin --workspace @wolftrack/dashboard
 npm run pack-plugin --workspace @wolftrack/dashboard -- sample-plugin
 ```
 
-The pack command writes `plugins/<id>/<id>-<version>.wtplugin`. Install that file from the Plugin Manager. In a development build, use **Load unpacked** to load a plugin directory while iterating.
+The pack command writes `plugins/<id>/<id>-<version>.wtplugin`. The release
+workflow attaches that package and its SHA-256 checksum sidecar to the GitHub
+Release for `<id>-v<version>`. Install a package with its adjacent `.sha256`
+file from the Plugin Manager, or update from a direct HTTPS release asset URL.
+In a development build, use **Load unpacked** to load a plugin directory while
+iterating.
 
 ## Vue and styles
 

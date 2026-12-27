@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { packPluginArchive } from '../electron/pluginArchive.js'
@@ -21,4 +22,6 @@ async function addDirectory(directory, prefix = '') {
 await addDirectory(path.join(pluginRoot, 'dist'))
 const output = path.join(pluginRoot, `${id}-${manifest.version}.wtplugin`)
 await fs.writeFile(output, packPluginArchive(files))
+const digest = createHash('sha256').update(await fs.readFile(output)).digest('hex')
+await fs.writeFile(`${output}.sha256`, `${digest}  ${path.basename(output)}\n`)
 console.log(`Created ${output}`)

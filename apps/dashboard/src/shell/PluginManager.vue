@@ -6,6 +6,7 @@ const open = ref(false)
 const safeMode = ref(false)
 const busy = ref(false)
 const error = ref('')
+const releaseUrl = ref('')
 
 async function refresh() {
   await loadExternalPlugins()
@@ -25,6 +26,32 @@ async function install(unpacked = false) {
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally { busy.value = false }
+}
+
+async function updateFromUrl(id: string) {
+  if (!releaseUrl.value.trim()) {
+    error.value = 'Enter the release .wtplugin URL first.'
+    return
+  }
+  busy.value = true
+  error.value = ''
+  try {
+    await window.electronAPI?.plugins.installFromUrl(releaseUrl.value.trim(), id)
+    releaseUrl.value = ''
+    await refresh()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally { busy.value = false }
+}
+
+async function rollback(id: string) {
+  busy.value = true
+  error.value = ''
+  try {
+    await window.electronAPI?.plugins.rollback(id)
+    await refresh()
+  } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause) }
+  finally { busy.value = false }
 }
 
 async function toggle(id: string, enabled: boolean) {
@@ -65,16 +92,24 @@ async function uninstall(id: string) {
               <div v-else class="text-sm opacity-70">{{ plugin.status }}</div>
             </div>
             <div class="flex gap-2">
-              <button v-if="plugin.status !== 'error'" type="button" :disabled="busy || safeMode" @click="toggle(plugin.id, !plugin.enabled)">
-                {{ plugin.enabled ? 'Disable' : 'Enable' }}
+              <button v-if="plugin.configuredEnabled || plugin.status !== 'error'" type="button" :disabled="busy || safeMode" @click="toggle(plugin.id, !(plugin.configuredEnabled ?? plugin.enabled))">
+                {{ (plugin.configuredEnabled ?? plugin.enabled) ? 'Disable' : 'Enable' }}
               </button>
               <button type="button" :disabled="busy" @click="uninstall(plugin.id)">Uninstall</button>
+            </div>
+            <div v-if="plugin.previousVersions?.length" class="mt-2 flex items-center gap-2 text-sm">
+              <span>Previous version: {{ plugin.previousVersions?.[0]?.version }}</span>
+              <button type="button" :disabled="busy" @click="rollback(plugin.id)">Rollback</button>
+            </div>
+            <div class="mt-2 flex gap-2">
+              <input v-model="releaseUrl" aria-label="Plugin release URL" type="url" placeholder="HTTPS .wtplugin release URL">
+              <button type="button" :disabled="busy || !releaseUrl.trim()" @click="updateFromUrl(plugin.id)">Update</button>
             </div>
           </li>
           <li v-if="externalPlugins.length === 0" class="opacity-70">No plugins installed.</li>
         </ul>
         <footer class="flex gap-2">
-          <button type="button" :disabled="busy" @click="install()">Install .wtplugin</button>
+          <button type="button" :disabled="busy" @click="install()">Install/update .wtplugin</button>
           <button v-if="!safeMode" type="button" :disabled="busy" @click="install(true)">Load unpacked</button>
         </footer>
       </div>
@@ -87,4 +122,5 @@ async function uninstall(id: string) {
 .plugin-manager button:disabled { opacity: .5; }
 .plugin-manager-backdrop { position: fixed; inset: 0; z-index: 5000; display: grid; place-items: center; background: rgb(0 0 0 / .55); }
 .plugin-manager { width: min(620px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-panel); color: var(--color-text); box-shadow: 0 16px 40px rgb(0 0 0 / .35); }
+.plugin-manager input { min-width: 0; flex: 1; border: 1px solid var(--color-border); border-radius: 6px; padding: 6px 8px; background: var(--color-bg); color: var(--color-text); }
 </style>

@@ -8,6 +8,7 @@ apps/dashboard/backend/
 apps/dashboard/coverage/
 apps/dashboard/plugins/*/dist/
 *.wtplugin
+*.wtplugin.sha256
 apps/dashboard/test-results/
 apps/dashboard/playwright-report/
 apps/dashboard/.vscode/*

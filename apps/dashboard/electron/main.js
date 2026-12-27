@@ -6,6 +6,7 @@ import { app, BrowserWindow, ipcMain, dialog, protocol } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { waitForBackendReady } from './backendReadiness.js'
 import { unpackPluginArchive } from './pluginArchive.js'
+import { verifyPackage } from './pluginPackages.js'
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'wolftrack-plugin', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
@@ -74,12 +75,12 @@ async function restartApp() {
   app.exit(0)
 }
 async function callBackendPluginAction(id, action) {
-  const port = process.env.WOLFTRACK_WS_PORT
-  if (!port) return
   try {
-    await fetch(`http://127.0.0.1:${port}/api/system/plugins/${encodeURIComponent(id)}/${action}`, {
+    const port = await backendPortPromise
+    const response = await fetch(`http://127.0.0.1:${port}/api/system/plugins/${encodeURIComponent(id)}/${action}`, {
       method: 'POST', headers: { Authorization: `Bearer ${backendAuthToken}` },
     })
+    if (!response.ok) throw new Error(`Backend plugin action returned ${response.status}`)
   } catch (error) { console.warn(`Could not ${action} backend plugin ${id}`, error) }
 }
 async function readPluginState() {
@@ -90,7 +91,7 @@ async function readPluginState() {
 }
 async function writePluginState(state) {
   await fs.mkdir(pluginRoot(), { recursive: true })
-  const temp = `${pluginStatePath()}.tmp`
+  const temp = `${pluginStatePath()}.${process.pid}-${randomBytes(6).toString('hex')}.tmp`
   await fs.writeFile(temp, JSON.stringify(state, null, 2))
   await fs.rename(temp, pluginStatePath())
 }
@@ -124,15 +125,21 @@ function validateInstalledManifest(manifest) {
   return manifest
 }
 
-async function installPluginArchive(filePath) {
+async function installPluginArchive(filePath, checksumText, expectedId) {
   if (!filePath.toLowerCase().endsWith('.wtplugin')) throw new Error('Choose a .wtplugin file')
-  const files = unpackPluginArchive(await fs.readFile(filePath))
+  const packageBytes = await fs.readFile(filePath)
+  verifyPackage(packageBytes, checksumText)
+  const files = unpackPluginArchive(packageBytes)
   const manifestBytes = files.get('manifest.json')
   if (!manifestBytes) throw new Error('Plugin archive is missing manifest.json')
   const manifest = validateInstalledManifest(JSON.parse(manifestBytes.toString('utf8')))
+  if (expectedId && manifest.id !== expectedId) throw new Error(`The release URL contains ${manifest.id}, not ${expectedId}`)
   if (!files.has(manifest.ui.entry) || (manifest.ui.css && !files.has(manifest.ui.css))
     || (manifest.backend && !files.has(manifest.backend))) throw new Error('Plugin archive is missing a manifest asset')
   const target = path.join(pluginRoot(), manifest.id, manifest.version)
+  const currentState = await readPluginState()
+  const current = currentState.plugins.find((item) => item.id === manifest.id)
+  if (current?.version === manifest.version) throw new Error(`Plugin ${manifest.id} ${manifest.version} is already installed`)
   const staging = `${target}.staging-${process.pid}`
   await fs.rm(staging, { recursive: true, force: true })
   await fs.mkdir(staging, { recursive: true })
@@ -150,11 +157,98 @@ async function installPluginArchive(filePath) {
     await fs.rm(staging, { recursive: true, force: true })
     throw error
   }
+  const previousVersions = [
+    ...(current ? [{ version: current.version, path: current.path }] : []),
+    ...(current?.previousVersions ?? []),
+  ].filter((item, index, items) => item.path !== target && items.findIndex((candidate) => candidate.path === item.path) === index)
+    .slice(0, 1)
+  const installed = {
+    id: manifest.id, version: manifest.version, path: target,
+    enabled: current?.enabled ?? false, previousVersions,
+  }
+  currentState.plugins = currentState.plugins.filter((item) => item.id !== manifest.id)
+  currentState.plugins.push(installed)
+  await writePluginState(currentState)
+  return { ...installed, priorPlugin: current, backend: Boolean(manifest.backend), name: manifest.name, manifest }
+}
+
+async function removeUnretainedPluginVersions(id, retainedPaths) {
+  const versionsRoot = path.join(pluginRoot(), id)
+  const retained = new Set(retainedPaths.map((item) => path.resolve(item)))
+  for (const entry of await fs.readdir(versionsRoot, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory()) continue
+    const candidate = path.join(versionsRoot, entry.name)
+    if (!retained.has(path.resolve(candidate))) await fs.rm(candidate, { recursive: true, force: true })
+  }
+}
+
+async function checksumForLocalPackage(filePath) {
+  const checksumPath = `${filePath}.sha256`
+  return fs.readFile(checksumPath, 'utf8').catch(() => {
+    throw new Error(`Missing checksum file: ${path.basename(checksumPath)}`)
+  })
+}
+
+async function downloadPluginPackage(packageUrl) {
+  let url
+  try { url = new URL(packageUrl) } catch { throw new Error('Enter a valid plugin release URL') }
+  if (url.protocol !== 'https:' || url.search || url.hash || !url.pathname.toLowerCase().endsWith('.wtplugin')) {
+    throw new Error('Plugin release URL must be an HTTPS .wtplugin asset URL')
+  }
+  const [packageResponse, checksumResponse] = await Promise.all([
+    fetch(url), fetch(new URL(`${url.href}.sha256`)),
+  ])
+  if (!packageResponse.ok) throw new Error(`Plugin download failed (${packageResponse.status})`)
+  if (!checksumResponse.ok) throw new Error(`Plugin checksum download failed (${checksumResponse.status})`)
+  return { packageBytes: Buffer.from(await packageResponse.arrayBuffer()), checksumText: await checksumResponse.text() }
+}
+
+async function installFromFilePicker() {
+  const result = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'WolfTrack Plugin', extensions: ['wtplugin'] }] })
+  if (result.canceled || !result.filePaths[0]) return null
+  const filePath = result.filePaths[0]
+  const installed = await installPluginArchive(filePath, await checksumForLocalPackage(filePath))
+  await afterPluginInstall(installed)
+  return installed
+}
+
+async function installFromReleaseUrl(packageUrl, expectedId) {
+  const { packageBytes, checksumText } = await downloadPluginPackage(packageUrl)
+  const tempPath = path.join(app.getPath('temp'), `wolftrack-plugin-${process.pid}-${Date.now()}.wtplugin`)
+  await fs.writeFile(tempPath, packageBytes)
+  try {
+    const installed = await installPluginArchive(tempPath, checksumText, expectedId)
+    await afterPluginInstall(installed)
+    return installed
+  } finally { await fs.rm(tempPath, { force: true }) }
+}
+
+async function afterPluginInstall(installed) {
+  let restartAfterInstall = false
+  if (installed.backend) {
+    try { await assertPluginCompatible(installed.manifest) }
+    catch (error) {
+      await revertInstalledPlugin(installed)
+      throw error
+    }
+  }
+  if (installed.backend && installed.enabled) {
+    if (!await confirmBackendRestart(installed, 'activate the updated backend component')) {
+      await revertInstalledPlugin(installed)
+      throw new Error('Update canceled because the backend restart was declined')
+    }
+    restartAfterInstall = true
+  }
+  await removeUnretainedPluginVersions(installed.id, [installed.path, ...installed.previousVersions.map((item) => item.path)])
+  if (restartAfterInstall) await restartApp()
+}
+
+async function revertInstalledPlugin(installed) {
   const state = await readPluginState()
-  state.plugins = state.plugins.filter((item) => item.id !== manifest.id)
-  state.plugins.push({ id: manifest.id, version: manifest.version, path: target, enabled: false })
+  state.plugins = state.plugins.filter((item) => item.id !== installed.id)
+  if (installed.priorPlugin) state.plugins.push(installed.priorPlugin)
   await writePluginState(state)
-  return { id: manifest.id, version: manifest.version, enabled: false, backend: Boolean(manifest.backend), name: manifest.name, manifest }
+  await fs.rm(installed.path, { recursive: true, force: true })
 }
 
 async function registerPluginProtocol() {
@@ -194,21 +288,10 @@ ipcMain.handle('plugins:list', async () => {
   return { safeMode, plugins }
 })
 ipcMain.handle('plugins:choose-install', async () => {
-  const result = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'WolfTrack Plugin', extensions: ['wtplugin'] }] })
-  if (result.canceled || !result.filePaths[0]) return null
-  const installed = await installPluginArchive(result.filePaths[0])
-  if (installed.backend) await assertPluginCompatible(installed.manifest)
-  const restartBackend = installed.backend && await confirmBackendRestart(installed, 'enable its backend routes')
-  if (installed.backend && restartBackend) {
-    const state = await readPluginState()
-    const plugin = state.plugins.find((item) => item.id === installed.id)
-    if (plugin) plugin.enabled = true
-    await writePluginState(state)
-    await callBackendPluginAction(installed.id, 'load')
-    await restartApp()
-  } else if (installed.backend) {
-    await callBackendPluginAction(installed.id, 'unload')
-  }
+  return installFromFilePicker()
+})
+ipcMain.handle('plugins:install-url', async (_event, packageUrl, expectedId) => {
+  const installed = await installFromReleaseUrl(packageUrl, expectedId)
   return { id: installed.id, version: installed.version, enabled: installed.enabled, backend: installed.backend, name: installed.name }
 })
 ipcMain.handle('plugins:load-unpacked', async () => {
@@ -268,10 +351,35 @@ ipcMain.handle('plugins:uninstall', async (_event, id) => {
   catch { /* A malformed plugin can still be removed. */ }
   if (manifest.backend && !await confirmBackendRestart(manifest, 'remove its backend component')) return false
   state.plugins.splice(index, 1)
-  if (manifest.backend) await callBackendPluginAction(id, 'unload')
-  if (!plugin.unpacked) await fs.rm(plugin.path, { recursive: true, force: true })
   await writePluginState(state)
+  if (manifest.backend) await callBackendPluginAction(id, 'unload')
+  if (!plugin.unpacked) await fs.rm(path.join(pluginRoot(), id), { recursive: true, force: true })
   if (manifest.backend) await restartApp()
+  return true
+})
+ipcMain.handle('plugins:rollback', async (_event, id) => {
+  const state = await readPluginState()
+  const plugin = state.plugins.find((item) => item.id === id)
+  if (!plugin?.previousVersions?.length) return false
+  const previous = plugin.previousVersions[0]
+  const previousManifest = JSON.parse(await fs.readFile(path.join(previous.path, 'manifest.json'), 'utf8'))
+  const currentManifest = JSON.parse(await fs.readFile(path.join(plugin.path, 'manifest.json'), 'utf8'))
+  const backendChanged = Boolean(previousManifest.backend || currentManifest.backend)
+  if (previousManifest.backend && plugin.enabled) await assertPluginCompatible(previousManifest)
+  if (backendChanged && plugin.enabled) {
+    if (!await confirmBackendRestart(previousManifest, 'restore the previous backend version')) return false
+  }
+  plugin.previousVersions = [
+    { version: plugin.version, path: plugin.path },
+    ...plugin.previousVersions.slice(1),
+  ].slice(0, 1)
+  plugin.version = previous.version
+  plugin.path = previous.path
+  await writePluginState(state)
+  if (backendChanged && plugin.enabled) {
+    await callBackendPluginAction(id, previousManifest.backend ? 'load' : 'unload')
+    await restartApp()
+  }
   return true
 })
 

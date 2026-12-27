@@ -20,8 +20,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   plugins: {
     list: () => ipcRenderer.invoke('plugins:list'),
     install: () => ipcRenderer.invoke('plugins:choose-install'),
+    installFromUrl: (url, expectedId) => ipcRenderer.invoke('plugins:install-url', url, expectedId),
     loadUnpacked: () => ipcRenderer.invoke('plugins:load-unpacked'),
     setEnabled: (id, enabled) => ipcRenderer.invoke('plugins:set-enabled', id, enabled),
+    rollback: (id) => ipcRenderer.invoke('plugins:rollback', id),
     uninstall: (id) => ipcRenderer.invoke('plugins:uninstall', id),
   },
 })

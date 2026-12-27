@@ -1,70 +1,95 @@
-# Plugin author guide draft
+# Plugin author guide
 
-This is the first draft of the context contract established by the internal
-Signal Statistics feature. The dashboard currently bundles built-in features;
-external plugin loading and permission enforcement are future work. Feature code
-should depend on its context and the published SDK rather than importing shell
-or backend implementation details.
+WolfTrack plugins are trusted team-authored code. They run in the dashboard
+renderer and, when they include a backend package, in the visualizer process.
+The context API limits which WolfTrack internals they can use; it is not a
+security sandbox.
+
+## Start a plugin
+
+Create a directory under `apps/dashboard/plugins/<plugin-id>` with a
+`manifest.json`, a Vite build, and a package file. The ID must be lowercase
+letters, numbers and hyphens, and must match the manifest ID. Set
+`engines.dashboardApi` and `engines.visualizerApi` to the API ranges your plugin
+supports. The sample plugin under `apps/dashboard/plugins/sample-plugin` shows
+the supported Vite library configuration and UI entry point.
+
+Use `@wolftrack/plugin-sdk` for the public context and contribution types.
+`activate(ctx)` registers UI contributions and may return a cleanup function.
+Clean up timers and other resources when deactivated. External plugins should
+not import app source files or depend on implementation details.
 
 ## Frontend context
 
 `activate(ctx)` may register widgets, views, panels, and commands through
-`ctx.widgets`, `ctx.views`, `ctx.panels`, and `ctx.commands`. Return a cleanup
-function and unregister every contribution when the feature is deactivated.
+`ctx.widgets`, `ctx.views`, `ctx.panels`, and `ctx.commands`.
 
 - `ctx.data.useSignals(consumerId, signalIds)` subscribes to shared live or log
   data and returns a reactive snapshot. `ctx.data.availableSignals()` returns
-  signal IDs, names, and units. This is the supported telemetry read path.
-- `ctx.storage` reads, writes, and removes JSON values under a feature-scoped
-  local storage prefix. Keep keys stable and handle missing or invalid values.
-- `ctx.backend.fetch(path, init)` sends authenticated requests under the
-  feature's `/api/<feature-id>` namespace. Paths must begin with `/` and cannot
-  traverse to another namespace.
-- `ctx.electron.openFile(filters)` opens a file picker and returns a selected
+  signal IDs, names, and units.
+- `ctx.storage` reads, writes, and removes JSON values under a plugin-scoped
+  local storage prefix.
+- `ctx.backend.fetch(path, init)` sends authenticated requests under
+  `/api/plugins/<plugin-id>`. Paths must begin with `/` and cannot traverse to
+  another plugin namespace.
+- `ctx.electron.openFile(filters)` opens a file picker and returns the selected
   path or `null`.
 
-Features cannot use this context to access Pinia stores, raw live-data buffers,
+Plugins cannot use the context to access Pinia stores, raw live-data buffers,
 Electron IPC, arbitrary filesystem access, or another feature's components.
-External plugins are trusted team code loaded in the renderer process; the
-context boundary and permissions are not a security sandbox.
 
-## Backend context v0
+## Backend context
 
-Backend features receive a `BackendContext` and register routes with
-`register_route(feature_id, method, path, endpoint)`. The host mounts each route
-under `/api/<feature_id>` and runs registered cleanup hooks during shutdown.
+The manifest's `backend` entry points to a Python package entry file, usually
+`backend/__init__.py`. It must export `activate(context)`. Use
+`context.register_plugin_route(method, path, endpoint)` to add routes under
+`/api/plugins/<plugin-id>`. `context.on_cleanup(callback)` registers shutdown
+work, and `create_task()` and `track_subscription()` let the host clean up
+background work and subscriptions.
 
-- `available_signals()` returns plain signal descriptors; `dbc_signal(id)`
-  performs read-only DBC lookup and returns a descriptor, never a cantools
-  object.
-- `log_status()` reports indexing state and `log_statistics(ids)` returns exact
-  min, max, arithmetic mean, and sample count for an indexed log.
-- `on_cleanup(callback)` registers work to run at shutdown. Callbacks run in
-  reverse registration order and may be synchronous or asynchronous.
+The backend context exposes plain signal descriptors, read-only DBC lookup,
+log status and statistics, route registration, and cleanup hooks. Plugins must
+not access `PipelineManager`, WebSocket internals, mutable DBC state, raw
+cantools objects, or the FastAPI application. Plugin imports are limited to the
+modules listed in `apps/visualizer/plugin-import-allowlist.txt` and bundled by
+the backend.
 
-Backend features cannot access `PipelineManager`, WebSocket internals, mutable
-DBC state, raw cantools objects, or the FastAPI application/router. Route
-registration is the only way to add an HTTP endpoint. Keep endpoints read-only
-unless a later API version explicitly grants another capability.
+## Build, test and install
 
-External backend packages are loaded from the enabled entries in Electron's plugin
-state file. The backend entry in `manifest.json` points to a Python package entry
-file (usually `backend/__init__.py`). That module must export `activate(context)`.
-Register routes with `context.register_plugin_route(method, path, endpoint)`;
-the host exposes them under `/api/plugins/<plugin-id>`. A plugin should return a
-cleanup function or register `on_cleanup` callbacks for resources it owns. Use
-`create_task()` for background tasks and `track_subscription()` for subscriptions
-so the host can clean them up.
+From the repository root, install dependencies with `npm ci`. Build the plugin
+with `npm run build --prefix apps/dashboard/plugins/<plugin-id>` and package it
+with `npm run pack-plugin --workspace @wolftrack/dashboard -- <plugin-id>`.
+The `.wtplugin` and its `.sha256` companion are written beside the plugin's
+`package.json`. The dashboard's archive and checksum checks can be run with
+`npm run test:plugin-archive --workspace @wolftrack/dashboard`.
 
-Backend plugin imports are limited to the modules in
-`apps/visualizer/plugin-import-allowlist.txt`. The backend loads trusted team code
-in-process, so plugin code has the same process privileges as WolfTrack. Installing,
-enabling, disabling, or removing a backend component asks to restart WolfTrack
-because Python modules cannot be safely unloaded while preserving the DAQ session.
+To publish a release, push a tag named
+`<plugin-id>-v<major>.<minor>.<patch>` (for example,
+`sample-plugin-v1.2.0`). The plugin workflow checks changed plugin directories,
+runs any plugin `test` script, builds and packages the plugin, computes a
+SHA-256 checksum, and attaches both files to the GitHub Release. The dashboard
+can install a local package when its `.sha256` file is alongside it, or install
+from the direct HTTPS release asset URL; the app downloads the matching
+`.wtplugin.sha256` sidecar before extracting the package.
 
-## Reference feature
+## Updating and compatibility
 
-`signal-statistics` demonstrates a dashboard widget, a full view tab, shared
-telemetry access, feature-scoped settings, an authenticated backend request, and
-read-only log aggregates. It intentionally does not require a DAQ connection or
-transmit CAN frames.
+The Extensions panel installs updates from a file or direct release URL. It
+keeps the current version as the rollback version and removes older versions.
+The UI deactivates the old plugin and activates the new one; if activation
+throws, its registrations are cleared and the old version is reactivated. A
+plugin with backend code asks to restart WolfTrack when installing, enabling,
+disabling, rolling back, or uninstalling it, because a restart disconnects the
+live DAQ session.
+
+The dashboard and visualizer API versions are independent. Breaking changes to
+either public plugin context bump that API's major version. Set compatible
+engine ranges for each release; the Extensions panel reports an incompatibility
+with the required API so the author can publish a compatible plugin build.
+
+## Changelog convention
+
+Each plugin keeps a `CHANGELOG.md` in Keep a Changelog style, grouped under
+`Unreleased` and versioned release headings. Use `Added`, `Changed`, `Fixed`,
+and `Removed` sections. Every release tag must have a matching version heading;
+describe changes visible to plugin users and any required API version change.
