@@ -407,14 +407,30 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => ({
     action: url.startsWith(appUrl) || (dockviewPopoutsEnabled && url.startsWith(popoutUrl)) ? 'allow' : 'deny',
   }))
+  void loadDashboardRenderer(win, appUrl, rendererEntry).catch((error) => {
+    console.error('Dashboard renderer could not be loaded:', error)
+  })
+  if (isDev) win.webContents.openDevTools()
+}
 
-  // In development, load from dev server
-  // In production, load from built files
-  if (isDev) {
-    win.loadURL('http://localhost:3000'); // Adjust port to match your Vue dev server
-    win.webContents.openDevTools();
-  } else {
-    win.loadFile(rendererEntry);
+async function loadDashboardRenderer(win, appUrl, rendererEntry) {
+  if (!isDev) {
+    await win.loadFile(rendererEntry)
+    return
+  }
+
+  try {
+    await win.loadURL(appUrl)
+  } catch (error) {
+    console.error(`Could not load the Vite dashboard at ${appUrl}:`, error)
+    try {
+      await fs.access(rendererEntry)
+      console.warn(`Loading the built dashboard fallback: ${rendererEntry}`)
+      await win.loadFile(rendererEntry)
+    } catch (fallbackError) {
+      console.error(`Dashboard fallback HTML is unavailable at ${rendererEntry}:`, fallbackError)
+      throw fallbackError
+    }
   }
 }
 
