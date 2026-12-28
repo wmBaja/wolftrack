@@ -7,7 +7,7 @@ import { packPluginArchive } from '../electron/pluginArchive.js'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const id = process.argv[2]
 if (!id || !/^[a-z0-9][a-z0-9-]{1,62}$/.test(id)) throw new Error('Usage: npm run pack-plugin -- <plugin-id>')
-const pluginRoot = path.join(root, 'plugins', id)
+const pluginRoot = path.resolve(root, '../../plugins', id)
 const manifest = JSON.parse(await fs.readFile(path.join(pluginRoot, 'manifest.json'), 'utf8'))
 if (manifest.id !== id) throw new Error(`Plugin manifest id does not match ${id}`)
 const files = new Map([['manifest.json', await fs.readFile(path.join(pluginRoot, 'manifest.json'))]])

@@ -17,7 +17,7 @@
     "lint": "eslint .",
     "format": "prettier --write src/",
     "electron:build": "node build.js",
-    "build:sample-plugin": "npm run build --prefix plugins/sample-plugin",
+    "build:sample-plugin": "npm run build --prefix ../../plugins/sample-plugin",
     "pack-plugin": "node scripts/pack-plugin.mjs",
     "test:plugin-archive": "node --test electron/pluginArchive.check.mjs electron/pluginPackages.check.mjs"
   },

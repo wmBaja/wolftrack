@@ -1,8 +1,8 @@
-# Dashboard plugins
+# WolfTrack plugins
 
 Plugins are trusted team-authored modules. The sample plugin demonstrates a
 widget, a view, a Vue template using `ref` and `computed`, and plugin-owned CSS.
-See the [plugin author guide](../../../docs/plugin-author-guide.md) for context
+See the [plugin author guide](../docs/plugin-author-guide.md) for context
 contracts, backend plugins, testing, checksums, release tags, API versioning,
 and the changelog convention.
 

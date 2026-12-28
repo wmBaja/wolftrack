@@ -7,11 +7,11 @@ security sandbox.
 
 ## Start a plugin
 
-Create a directory under `apps/dashboard/plugins/<plugin-id>` with a
+Create a directory under `plugins/<plugin-id>` with a
 `manifest.json`, a Vite build, and a package file. The ID must be lowercase
 letters, numbers and hyphens, and must match the manifest ID. Set
 `engines.dashboardApi` and `engines.visualizerApi` to the API ranges your plugin
-supports. The reference plugin under `apps/dashboard/plugins/signal-statistics`
+supports. The reference plugin under `plugins/signal-statistics`
 is the complete example: it contributes a widget and view, reads shared
 telemetry, stores a per-plugin signal selection, and calls a backend route. The
 smaller `sample-plugin` remains a minimal UI-only example.
@@ -66,7 +66,7 @@ the backend.
 ## Build, test and install
 
 From the repository root, install dependencies with `npm ci`. Build the plugin
-with `npm run build --prefix apps/dashboard/plugins/<plugin-id>` and package it
+with `npm run build --prefix plugins/<plugin-id>` and package it
 with `npm run pack-plugin --workspace @wolftrack/dashboard -- <plugin-id>`.
 The `.wtplugin` and its `.sha256` companion are written beside the plugin's
 `package.json`. When the manifest declares `backend`, the packer includes the

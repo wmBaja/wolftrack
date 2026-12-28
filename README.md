@@ -8,7 +8,7 @@ WolfTrack is a cross-platform Electron application for viewing live and recorded
 apps/dashboard/   Electron and Vue application
 apps/visualizer/  FastAPI telemetry backend
 packages/plugin-sdk/  Type-only contribution and plugin-context contracts
-plugins/             Reserved for separately packaged plugins in later phases
+plugins/             Plugin source packages, including UI and backend code
 ```
 
 The dashboard is organized as a shell around shared core services and built-in
