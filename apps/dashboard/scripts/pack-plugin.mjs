@@ -16,10 +16,11 @@ async function addDirectory(directory, prefix = '') {
     const filePath = path.join(directory, entry.name)
     const relative = path.posix.join(prefix, entry.name)
     if (entry.isDirectory()) await addDirectory(filePath, relative)
-    else if (entry.isFile()) files.set(relative, await fs.readFile(filePath))
+    else if (entry.isFile() && !entry.name.endsWith('.pyc')) files.set(relative, await fs.readFile(filePath))
   }
 }
 await addDirectory(path.join(pluginRoot, 'dist'))
+if (manifest.backend) await addDirectory(path.join(pluginRoot, 'backend'), 'backend')
 const output = path.join(pluginRoot, `${id}-${manifest.version}.wtplugin`)
 await fs.writeFile(output, packPluginArchive(files))
 const digest = createHash('sha256').update(await fs.readFile(output)).digest('hex')

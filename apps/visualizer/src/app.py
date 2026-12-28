@@ -33,8 +33,6 @@ from api.logfile import router as logfile_router
 from api.dbc import router as dbc_router
 from api.export import router as export_router
 from core.dbc_manager import DBCManager
-from core.backend_context import BackendContext
-from features import signal_statistics
 from security import ALLOWED_ORIGINS, BackendSecurityMiddleware, backend_token, is_loopback_host
 from plugin_loader import BackendPluginLoader
 
@@ -77,7 +75,6 @@ async def lifespan(app: FastAPI):
     yield
     
     # Stop cleanly
-    await app.state.backend_context.cleanup()
     if getattr(app.state, "plugin_loader", None):
         await app.state.plugin_loader.cleanup()
     log_query_service.stop()
@@ -122,18 +119,6 @@ async def unload_backend_plugin(plugin_id: str):
 
 
 app.mount("/api/plugins", plugin_loader.dispatcher)
-
-backend_context = BackendContext(
-    dbc_provider=lambda: (
-        app.state.dbc_manager.get_active_dbc()
-        if getattr(app.state, "dbc_manager", None)
-        else None
-    ),
-    log_queries=log_query_service,
-)
-app.state.backend_context = backend_context
-signal_statistics.activate(backend_context)
-backend_context.mount_routes(app)
 
 if __name__ == "__main__":
     host = config.fastapi.host

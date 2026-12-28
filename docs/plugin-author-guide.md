@@ -11,13 +11,20 @@ Create a directory under `apps/dashboard/plugins/<plugin-id>` with a
 `manifest.json`, a Vite build, and a package file. The ID must be lowercase
 letters, numbers and hyphens, and must match the manifest ID. Set
 `engines.dashboardApi` and `engines.visualizerApi` to the API ranges your plugin
-supports. The sample plugin under `apps/dashboard/plugins/sample-plugin` shows
-the supported Vite library configuration and UI entry point.
+supports. The reference plugin under `apps/dashboard/plugins/signal-statistics`
+is the complete example: it contributes a widget and view, reads shared
+telemetry, stores a per-plugin signal selection, and calls a backend route. The
+smaller `sample-plugin` remains a minimal UI-only example.
 
 Use `@wolftrack/plugin-sdk` for the public context and contribution types.
 `activate(ctx)` registers UI contributions and may return a cleanup function.
 Clean up timers and other resources when deactivated. External plugins should
 not import app source files or depend on implementation details.
+
+Widget components render their content and receive a `widgetId` prop. The host
+provides the standard widget frame, title, drag handle, and delete menu around
+external widgets; plugin components should not import the core `BaseWidget`
+component.
 
 ## Frontend context
 
@@ -42,8 +49,10 @@ Electron IPC, arbitrary filesystem access, or another feature's components.
 
 The manifest's `backend` entry points to a Python package entry file, usually
 `backend/__init__.py`. It must export `activate(context)`. Use
-`context.register_plugin_route(method, path, endpoint)` to add routes under
-`/api/plugins/<plugin-id>`. `context.on_cleanup(callback)` registers shutdown
+`context.register_plugin_route(method, path, endpoint)` to add GET or POST
+routes under `/api/plugins/<plugin-id>`. POST supports read-only queries with
+structured request bodies; plugins must not use it to transmit CAN frames or
+commands. `context.on_cleanup(callback)` registers shutdown
 work, and `create_task()` and `track_subscription()` let the host clean up
 background work and subscriptions.
 
@@ -60,7 +69,9 @@ From the repository root, install dependencies with `npm ci`. Build the plugin
 with `npm run build --prefix apps/dashboard/plugins/<plugin-id>` and package it
 with `npm run pack-plugin --workspace @wolftrack/dashboard -- <plugin-id>`.
 The `.wtplugin` and its `.sha256` companion are written beside the plugin's
-`package.json`. The dashboard's archive and checksum checks can be run with
+`package.json`. When the manifest declares `backend`, the packer includes the
+plugin's `backend/` package alongside `dist/`. The dashboard's archive and
+checksum checks can be run with
 `npm run test:plugin-archive --workspace @wolftrack/dashboard`.
 
 To publish a release, push a tag named

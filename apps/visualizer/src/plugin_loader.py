@@ -107,18 +107,33 @@ class BackendPluginLoader:
             logger.exception("Could not read plugin state at %s", state_path)
             return []
 
+    @staticmethod
+    def _entry_declares_backend(plugin_id: str, plugin_path: str) -> bool:
+        """Ignore enabled UI-only plugins when scanning the shared plugin state."""
+        try:
+            manifest = json.loads((Path(plugin_path) / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # Let load() report malformed backend packages through its normal error path.
+            return True
+        return isinstance(manifest, dict) and manifest.get("id") == plugin_id and isinstance(manifest.get("backend"), str)
+
     async def load_enabled(self) -> None:
         for entry in self._state_entries():
-            if entry.get("enabled") and entry.get("id") and entry.get("path"):
+            plugin_id = entry.get("id")
+            plugin_path = entry.get("path")
+            if entry.get("enabled") and plugin_id and plugin_path and self._entry_declares_backend(plugin_id, plugin_path):
                 try:
-                    await self.load(entry["id"], entry["path"])
+                    await self.load(plugin_id, plugin_path)
                 except Exception:
-                    logger.exception("Could not load backend plugin %s", entry.get("id"))
+                    logger.exception("Could not load backend plugin %s", plugin_id)
 
     async def load_from_state(self, plugin_id: str) -> bool:
         for entry in self._state_entries():
-            if entry.get("id") == plugin_id and entry.get("enabled") and entry.get("path"):
-                return await self.load(plugin_id, entry["path"])
+            plugin_path = entry.get("path")
+            if entry.get("id") == plugin_id and entry.get("enabled") and plugin_path:
+                if not self._entry_declares_backend(plugin_id, plugin_path):
+                    return False
+                return await self.load(plugin_id, plugin_path)
         return False
 
     async def load(self, plugin_id: str, plugin_path: str) -> bool:

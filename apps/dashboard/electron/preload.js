@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  isElectron: true,
   backend: {
     getPort: () => ipcRenderer.invoke('get-backend-port'),
     getAuthToken: () => ipcRenderer.invoke('get-backend-auth-token'),

@@ -62,7 +62,11 @@ test('installs and activates a plugin with a reactive widget and view', async ({
   const counter = page.getByRole('button', { name: 'Count 0 / 0' })
   await expect(counter).toBeVisible()
   await counter.click()
-  await expect(page.getByRole('button', { name: 'Count 1 / 2' })).toBeVisible()
+  const incrementedCounter = page.getByRole('button', { name: 'Count 1 / 2' })
+  await expect(incrementedCounter).toBeVisible()
+  await incrementedCounter.click({ button: 'right' })
+  await page.getByText('Delete', { exact: true }).click()
+  await expect(incrementedCounter).toBeHidden()
   await page.getByRole('button', { name: 'Add workspace tab' }).click()
   await page.getByText('Sample Plugin', { exact: true }).click()
   await expect(page.getByRole('button', { name: 'Count 0 / 0' })).toBeVisible()
@@ -511,6 +515,8 @@ test('renders registered features and preserves an unavailable saved widget', as
   await page.goto('/');
 
   await expect(page.getByText('Widget unavailable')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove widget' }).click();
+  await expect(page.getByText('Widget unavailable')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Toggle File Manager' })).toBeVisible();
   await page.getByRole('button', { name: 'Toggle File Manager' }).click();
   await expect(page.getByRole('heading', { name: 'File Manager' })).toBeVisible();
@@ -523,6 +529,5 @@ test('renders registered features and preserves an unavailable saved widget', as
   await page.reload();
   await page.getByRole('button', { name: 'Add widget' }).click();
   await page.getByText('Add Chart Widget').click();
-  await page.getByRole('button', { name: 'Add a full-height column to the right of the canvas' }).click();
   await expect(page.getByText('No signals configured.')).toBeVisible();
 });

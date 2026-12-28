@@ -56,8 +56,8 @@ class BackendContext:
         """Register an endpoint inside this plugin's private sub-application."""
         if self._namespace is None:
             raise RuntimeError("Plugin routes require a plugin-scoped context")
-        if method.upper() != "GET":
-            raise ValueError("Backend plugin routes are read-only and must use GET")
+        if method.upper() not in {"GET", "POST"}:
+            raise ValueError("Backend plugin routes must use GET or POST")
         self.register_route("plugin", method, path, endpoint)
 
     def on_cleanup(self, callback: Callable[[], Any]) -> None:

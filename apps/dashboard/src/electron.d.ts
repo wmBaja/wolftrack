@@ -11,6 +11,7 @@ declare global {
 
   interface Window {
     electronAPI: {
+      isElectron: boolean
       backend: { getPort: () => Promise<number>; getAuthToken: () => Promise<string> }
       files: {
         openFile: (filters: Array<{ name: string; extensions: string[] }>) => Promise<string | null>

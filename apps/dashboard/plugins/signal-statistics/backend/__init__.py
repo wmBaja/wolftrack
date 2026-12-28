@@ -2,14 +2,11 @@
 
 from pydantic import BaseModel, Field
 
-from core.backend_context import BackendContext
-
-
 class StatisticsRequest(BaseModel):
     signals: list[str] = Field(max_length=256)
 
 
-def activate(context: BackendContext) -> None:
+def activate(context) -> None:
     async def summarize(payload: StatisticsRequest):
         known_signals = {signal["id"] for signal in context.available_signals()}
         requested = list(dict.fromkeys(signal for signal in payload.signals if signal in known_signals))
@@ -18,4 +15,4 @@ def activate(context: BackendContext) -> None:
             "statistics": context.log_statistics(requested),
         }
 
-    context.register_route("signal-statistics", "POST", "/summary", summarize)
+    context.register_plugin_route("POST", "/summary", summarize)

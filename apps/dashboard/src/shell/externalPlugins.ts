@@ -17,7 +17,8 @@ const DASHBOARD_API = '1.0.0'
 
 function pluginUrl(manifest: PluginManifest, file: string) {
   const suffix = file.split('/').map(encodeURIComponent).join('/')
-  if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+  if (!window.electronAPI?.isElectron
+    && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
     return `${window.location.origin}/__wolftrack_plugins/${manifest.id}/${manifest.version}/${suffix}`
   }
   return `wolftrack-plugin://${manifest.id}/${manifest.version}/${suffix}`
