@@ -1,10 +1,13 @@
 """Narrow backend API offered to built-in features and future plugins."""
 
 import asyncio
+import logging
 from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter
+
+logger = logging.getLogger(__name__)
 
 
 class BackendContext:
@@ -85,8 +88,12 @@ class BackendContext:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
-        for callback in reversed(self._cleanup_callbacks):
-            result = callback()
-            if hasattr(result, "__await__"):
-                await result
+        callbacks = tuple(reversed(self._cleanup_callbacks))
         self._cleanup_callbacks.clear()
+        for callback in callbacks:
+            try:
+                result = callback()
+                if hasattr(result, "__await__"):
+                    await result
+            except Exception:
+                logger.exception("Backend context cleanup callback failed")
