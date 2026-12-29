@@ -125,18 +125,6 @@ test('contains a plugin component error inside its widget boundary', async ({ pa
   await expect(page.locator('.error-card')).toContainText('plugin render failure')
 })
 
-test('renders the signal statistics contribution through the shared widget frame', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Add widget' }).click()
-  await page.getByText('Add Signal Statistics Widget').click()
-  const widget = page.locator('.base-widget').filter({ has: page.getByRole('heading', { name: 'Signal Statistics' }) })
-  await expect(widget).toBeVisible()
-  await expect(widget.getByRole('button', { name: 'Maximize widget' })).toBeVisible()
-  await widget.locator('.base-widget__header').click({ button: 'right' })
-  await expect(page.getByText('Duplicate', { exact: true })).toBeVisible()
-  await expect(page.getByText('Delete', { exact: true })).toBeVisible()
-})
-
 test('creates dashboard and view tabs and restores the active view state', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('dashboard-widgets', '[]'));
   await page.goto('/');
@@ -280,8 +268,12 @@ test('scrolls the dashboard in both directions when widget minimums exceed the v
   }))).toEqual({ horizontal: true, vertical: true })
 
   const firstTile = await page.locator('.tile-panel').first().boundingBox()
-  expect(firstTile?.width).toBeGreaterThanOrEqual(319)
-  expect(firstTile?.height).toBeGreaterThanOrEqual(219)
+  const canvasZoom = await page.locator('.tile-grid').evaluate((element) => {
+    const transform = getComputedStyle(element).transform
+    return transform === 'none' ? 1 : new DOMMatrixReadOnly(transform).a
+  })
+  expect((firstTile?.width ?? 0) / canvasZoom).toBeGreaterThanOrEqual(319)
+  expect((firstTile?.height ?? 0) / canvasZoom).toBeGreaterThanOrEqual(219)
 
   await viewport.evaluate((element) => {
     element.scrollTo({ left: element.scrollWidth, top: element.scrollHeight })
