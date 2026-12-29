@@ -58,7 +58,8 @@ jobs:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v10.4.0
         with:
-          enable-cache: false
+          enable-cache: true
+          cache-dependency-glob: apps/visualizer/uv.lock
       - name: Install backend dependencies
         working-directory: apps/visualizer
         run: uv sync

@@ -1,5 +1,10 @@
 import { deflateRawSync, inflateRawSync } from 'zlib'
 
+const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+const MAX_ARCHIVE_FILES = 4096
+const MAX_ENTRY_BYTES = 32 * 1024 * 1024
+const MAX_EXPANDED_BYTES = 128 * 1024 * 1024
+
 const crcTable = Array.from({ length: 256 }, (_, index) => {
   let value = index
   for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1
@@ -13,12 +18,18 @@ function crc32(data) {
 }
 
 export function unpackPluginArchive(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length > MAX_ARCHIVE_BYTES) {
+    throw new Error('Plugin archive exceeds the 64 MiB package limit')
+  }
   const files = new Map()
   let offset = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
   if (offset < 0 || offset + 22 > buffer.length) throw new Error('Invalid plugin archive')
   const count = buffer.readUInt16LE(offset + 10)
+  if (count > MAX_ARCHIVE_FILES) throw new Error('Plugin archive contains too many files')
   let cursor = buffer.readUInt32LE(offset + 16)
+  let expandedBytes = 0
   for (let item = 0; item < count; item++) {
+    if (cursor < 0 || cursor + 46 > buffer.length) throw new Error('Invalid plugin archive directory')
     if (buffer.readUInt32LE(cursor) !== 0x02014b50) throw new Error('Invalid plugin archive directory')
     const method = buffer.readUInt16LE(cursor + 10)
     const checksum = buffer.readUInt32LE(cursor + 16)
@@ -28,21 +39,32 @@ export function unpackPluginArchive(buffer) {
     const extraLength = buffer.readUInt16LE(cursor + 30)
     const commentLength = buffer.readUInt16LE(cursor + 32)
     const localOffset = buffer.readUInt32LE(cursor + 42)
+    if (size > MAX_ENTRY_BYTES || expandedBytes + size > MAX_EXPANDED_BYTES) {
+      throw new Error('Plugin archive exceeds the expanded size limit')
+    }
     const name = buffer.subarray(cursor + 46, cursor + 46 + nameLength).toString('utf8')
+    if (cursor + 46 + nameLength + extraLength + commentLength > buffer.length) {
+      throw new Error('Invalid plugin archive directory')
+    }
     cursor += 46 + nameLength + extraLength + commentLength
     if (name.endsWith('/')) continue
     if (name.startsWith('/') || name.includes('\\') || name.split('/').some((part) =>
       !part || part === '.' || part === '..' || /[<>:"|?*\u0000-\u001f]/.test(part))) {
       throw new Error('Plugin archive contains an unsafe path')
     }
-    if (buffer.readUInt32LE(localOffset) !== 0x04034b50) throw new Error('Invalid plugin archive entry')
+    if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new Error('Invalid plugin archive entry')
+    }
     const localNameLength = buffer.readUInt16LE(localOffset + 26)
     const localExtraLength = buffer.readUInt16LE(localOffset + 28)
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength
+    if (dataOffset + compressedSize > buffer.length) throw new Error('Invalid plugin archive entry')
     const compressed = buffer.subarray(dataOffset, dataOffset + compressedSize)
-    const data = method === 0 ? Buffer.from(compressed) : method === 8 ? inflateRawSync(compressed) : null
+    const data = method === 0 ? Buffer.from(compressed) : method === 8
+      ? inflateRawSync(compressed, { maxOutputLength: Math.max(size, 1) }) : null
     if (!data || data.length !== size || crc32(data) !== checksum) throw new Error(`Invalid plugin archive entry: ${name}`)
     files.set(name, data)
+    expandedBytes += size
   }
   return files
 }

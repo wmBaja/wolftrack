@@ -78,7 +78,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         if: steps.targets.outputs.run_plugin == 'true'
         with:
-          enable-cache: false
+          enable-cache: true
+          cache-dependency-glob: apps/visualizer/uv.lock
       - name: Install backend test dependencies
         if: steps.targets.outputs.run_plugin == 'true'
         working-directory: apps/visualizer

@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "test:unit": "vitest",
     "test:e2e": "playwright test",
+    "test:perf": "playwright test --config playwright.performance.config.ts",
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
     "lint": "eslint .",

@@ -13,7 +13,8 @@ plugins/             Plugin source packages, including UI and backend code
 
 The dashboard is organized as a shell around shared core services and built-in
 features. See [the dashboard architecture guide](apps/dashboard/README.md) for
-the contribution flow and current boundaries.
+the contribution flow and current boundaries. New team members can start with the
+[onboarding guide](docs/onboarding.md).
 
 ## Architecture
 
@@ -61,6 +62,7 @@ Useful commands from the repository root:
 npm run type-check
 npm run test:unit
 npm run test:e2e
+npm run test:perf       # manual Chromium synthetic performance test
 npm run lint
 npm run electron:build
 ```
