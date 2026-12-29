@@ -150,6 +150,8 @@ jobs:
         run: npm run lint --workspace @wolftrack/dashboard
       - name: Run dashboard unit tests
         run: npm run test:unit --workspace @wolftrack/dashboard -- --run
+      - name: Run Electron main-process unit tests
+        run: npm run test:electron --workspace @wolftrack/dashboard
       - name: Build dashboard for end-to-end tests
         run: npm run build --workspace @wolftrack/dashboard
       - name: Install Playwright browsers on Linux
@@ -162,6 +164,17 @@ jobs:
         run: npx playwright install
       - name: Run dashboard end-to-end tests
         run: npm run test:e2e --workspace @wolftrack/dashboard
+      - name: Build unpacked Electron app for lifecycle smoke test
+        working-directory: apps/dashboard
+        run: npx electron-builder --dir --publish never
+      - name: Run packaged plugin lifecycle smoke test on Linux
+        if: runner.os == 'Linux'
+        working-directory: apps/dashboard
+        run: xvfb-run -a node electron/pluginLifecycle.smoke.mjs
+      - name: Run packaged plugin lifecycle smoke test
+        if: runner.os != 'Linux'
+        working-directory: apps/dashboard
+        run: node electron/pluginLifecycle.smoke.mjs
       - name: Build Electron installer
         working-directory: apps/dashboard
         run: npx electron-builder --publish never

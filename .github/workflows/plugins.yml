@@ -85,7 +85,7 @@ jobs:
         run: uv sync
       - name: Test package extraction and checksum verification
         if: steps.targets.outputs.run_plugin == 'true'
-        run: npm run test:plugin-archive --workspace @wolftrack/dashboard
+        run: npm run test:electron --workspace @wolftrack/dashboard
       - name: Build, test, package and checksum plugins
         if: steps.targets.outputs.run_plugin == 'true'
         shell: bash
