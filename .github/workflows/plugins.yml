@@ -71,6 +71,18 @@ jobs:
       - name: Install workspace dependencies
         if: steps.targets.outputs.run_plugin == 'true'
         run: npm ci
+      - uses: actions/setup-python@v7
+        if: steps.targets.outputs.run_plugin == 'true'
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v10.4.0
+        if: steps.targets.outputs.run_plugin == 'true'
+        with:
+          enable-cache: false
+      - name: Install backend test dependencies
+        if: steps.targets.outputs.run_plugin == 'true'
+        working-directory: apps/visualizer
+        run: uv sync
       - name: Test package extraction and checksum verification
         if: steps.targets.outputs.run_plugin == 'true'
         run: npm run test:plugin-archive --workspace @wolftrack/dashboard
@@ -84,6 +96,9 @@ jobs:
           for id in $PLUGIN_IDS; do
             directory="plugins/$id"
             npm run test --if-present --prefix "$directory"
+            if compgen -G "$directory/tests/test_*.py" > /dev/null; then
+              uv run --project apps/visualizer pytest "$directory/tests"
+            fi
             npm run build --prefix "$directory"
             npm run pack-plugin --workspace @wolftrack/dashboard -- "$id"
             if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
