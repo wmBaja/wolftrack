@@ -9,9 +9,13 @@ const error = ref('')
 const releaseUrl = ref('')
 
 async function refresh() {
-  await loadExternalPlugins()
-  const state = await window.electronAPI?.plugins.list()
-  safeMode.value = state?.safeMode ?? false
+  try {
+    await loadExternalPlugins()
+    const state = await window.electronAPI?.plugins.list()
+    safeMode.value = state?.safeMode ?? false
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
 }
 
 onMounted(() => { void refresh() })

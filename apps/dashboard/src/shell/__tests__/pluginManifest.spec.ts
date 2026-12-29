@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isApiCompatible, validatePluginManifest } from '@wolftrack/plugin-sdk/manifest'
+import compatibility from '@wolftrack/plugin-sdk/test-fixtures/api-compatibility.json'
 
 const valid = {
   id: 'sample-plugin', name: 'Sample Plugin', version: '1.2.3',
@@ -11,14 +12,16 @@ const valid = {
 describe('plugin manifest', () => {
   it('validates manifests and rejects unsafe asset paths', () => {
     expect(validatePluginManifest(valid)).toEqual(valid)
-    expect(() => validatePluginManifest({ ...valid, ui: { entry: '../plugin.mjs' } })).toThrow('Invalid plugin UI paths')
+    expect(() => validatePluginManifest({ ...valid, ui: { entry: '../plugin.mjs' } })).toThrow('Invalid plugin manifest')
+    expect(() => validatePluginManifest({ ...valid, ui: { entry: 'C:/plugin.mjs' } })).toThrow('Invalid plugin manifest')
+    expect(() => validatePluginManifest({ ...valid, backend: 'backend/__init__.py' })).toThrow('Invalid plugin manifest')
+    expect(() => validatePluginManifest({ ...valid, backend: 'backend/__init__.py', permissions: ['backend'] }))
+      .not.toThrow()
   })
 
   it('checks exact, caret, and tilde API compatibility', () => {
-    expect(isApiCompatible('^1.2.0', '1.9.0')).toBe(true)
-    expect(isApiCompatible('^0.2.0', '0.3.0')).toBe(false)
-    expect(isApiCompatible('^0.2.0', '0.2.8')).toBe(true)
-    expect(isApiCompatible('~1.2.0', '1.3.0')).toBe(false)
-    expect(isApiCompatible('1.2.3', '1.2.4')).toBe(false)
+    for (const item of compatibility.cases) {
+      expect(isApiCompatible(item.range, item.hostVersion)).toBe(item.compatible)
+    }
   })
 })

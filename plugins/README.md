@@ -30,4 +30,6 @@ Plugin bundles must compile Vue imports through the template's `src/vue-shim.ts`
 
 `manifest.json` declares the plugin id, version, dashboard and visualizer API ranges, UI entry, optional CSS and backend entry, contributions, and permissions. The initial permission names are `data:read`, `storage`, and `backend`. The plugin context checks data, storage, and backend access. Plugins should register all UI through `PluginContext` and return a cleanup function from `activate`.
 
+The canonical manifest schema lives at `packages/plugin-sdk/manifest.schema.json` and is enforced during installation, enablement, and backend startup. A manifest with a `backend` entry must include the `backend` permission.
+
 Use the `--safe-mode` launch argument (or `WOLFTRACK_SAFE_MODE=1`) to start with all plugins disabled for that launch. Plugin enabled state is retained for the next normal launch.

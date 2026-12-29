@@ -1,10 +1,13 @@
 """Build the onedir backend with the published plugin import contract."""
 
+import os
 import subprocess
 from pathlib import Path
 
 
 root = Path(__file__).resolve().parents[1]
+repo_root = root.parents[1]
+manifest_schema = repo_root / "packages" / "plugin-sdk" / "manifest.schema.json"
 allowlist = [
     line.strip()
     for line in (root / "plugin-import-allowlist.txt").read_text(encoding="utf-8").splitlines()
@@ -13,7 +16,8 @@ allowlist = [
 packages = {"cantools", "numpy", "fastapi", "pydantic"}
 arguments = [
     "pyinstaller", "--name", "wolftrack-visualizer", "--onedir", "--noconfirm",
-    "--clean", "--paths", "src",
+    "--clean", "--paths", "src", "--add-data",
+    f"{manifest_schema}{os.pathsep}.",
 ]
 for package in sorted(packages):
     arguments.extend(["--collect-submodules", package])

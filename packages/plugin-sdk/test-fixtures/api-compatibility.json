@@ -1,0 +1,14 @@
+{
+  "cases": [
+    { "range": "*", "hostVersion": "1.9.0", "compatible": true },
+    { "range": "^1.2.0", "hostVersion": "1.9.0", "compatible": true },
+    { "range": "^1.2.0", "hostVersion": "2.0.0", "compatible": false },
+    { "range": "^0.2.0", "hostVersion": "0.2.8", "compatible": true },
+    { "range": "^0.2.0", "hostVersion": "0.3.0", "compatible": false },
+    { "range": "~1.2.0", "hostVersion": "1.2.9", "compatible": true },
+    { "range": "~1.2.0", "hostVersion": "1.3.0", "compatible": false },
+    { "range": "1.2.3", "hostVersion": "1.2.3", "compatible": true },
+    { "range": "1.2.3", "hostVersion": "1.2.4", "compatible": false },
+    { "range": "^1.2", "hostVersion": "1.2.3", "compatible": false }
+  ]
+}

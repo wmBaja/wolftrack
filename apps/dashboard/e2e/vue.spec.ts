@@ -9,6 +9,18 @@ test('shows the dashboard navigation controls', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Log filename template' })).toBeVisible();
 });
 
+test('shows plugin state read errors in the plugin manager', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.electronAPI = {
+      isElectron: true,
+      plugins: { list: async () => { throw new Error('Plugin state is not valid JSON') } },
+    } as unknown as Window['electronAPI']
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Manage plugins' }).click()
+  await expect(page.getByText('Plugin state is not valid JSON', { exact: true })).toBeVisible()
+})
+
 test('installs and activates a plugin with a reactive widget and view', async ({ page }) => {
   const moduleSource = `const Vue = globalThis.__WOLFTRACK_VUE__;
     export function activate(ctx) {

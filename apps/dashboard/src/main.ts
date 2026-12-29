@@ -21,7 +21,9 @@ app.use(createPinia())
 app.use(router)
 app.use(ContextMenu)
 
-void loadExternalPlugins().finally(() => app.mount('#app'))
+void loadExternalPlugins()
+  .catch((error) => console.error('Could not load installed plugins', error))
+  .finally(() => app.mount('#app'))
 
 // Add scrollbar fade effect
 let scrollTimeout: number

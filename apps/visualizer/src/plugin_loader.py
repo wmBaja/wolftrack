@@ -7,17 +7,42 @@ import logging
 import os
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 from fastapi import FastAPI
+from jsonschema import Draft202012Validator
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from core.backend_context import BackendContext
 
 logger = logging.getLogger(__name__)
 PLUGIN_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+
+
+def _manifest_schema_path() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS")) / "manifest.schema.json"
+    return Path(__file__).resolve().parents[3] / "packages" / "plugin-sdk" / "manifest.schema.json"
+
+
+@lru_cache(maxsize=1)
+def _manifest_validator() -> Draft202012Validator:
+    schema = json.loads(_manifest_schema_path().read_text(encoding="utf-8"))
+    return Draft202012Validator(schema)
+
+
+def validate_plugin_manifest(manifest: Any) -> dict[str, Any]:
+    errors = sorted(_manifest_validator().iter_errors(manifest), key=lambda error: list(error.absolute_path))
+    if errors:
+        details = "; ".join(
+            f"/{'/'.join(str(part) for part in error.absolute_path)}: {error.message}"
+            for error in errors
+        )
+        raise ValueError(f"Invalid plugin manifest: {details}")
+    return manifest
 
 
 class PluginErrorBoundary:
@@ -111,7 +136,9 @@ class BackendPluginLoader:
     def _entry_declares_backend(plugin_id: str, plugin_path: str) -> bool:
         """Ignore enabled UI-only plugins when scanning the shared plugin state."""
         try:
-            manifest = json.loads((Path(plugin_path) / "manifest.json").read_text(encoding="utf-8"))
+            manifest = validate_plugin_manifest(
+                json.loads((Path(plugin_path) / "manifest.json").read_text(encoding="utf-8"))
+            )
         except (OSError, ValueError):
             # Let load() report malformed backend packages through its normal error path.
             return True
@@ -142,11 +169,11 @@ class BackendPluginLoader:
         if plugin_id in self._plugins:
             return True
         root = Path(plugin_path).resolve(strict=True)
-        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        manifest = validate_plugin_manifest(
+            json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        )
         if manifest.get("id") != plugin_id or not isinstance(manifest.get("backend"), str):
             raise ValueError("Plugin manifest does not declare this backend plugin")
-        if "backend" not in (manifest.get("permissions") or []):
-            raise ValueError("Backend plugin requires the backend permission")
         relative = Path(manifest["backend"])
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("Unsafe plugin backend path")

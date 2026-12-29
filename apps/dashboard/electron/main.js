@@ -5,8 +5,11 @@ import { randomBytes } from 'crypto'
 import { app, BrowserWindow, ipcMain, dialog, protocol } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { waitForBackendReady } from './backendReadiness.js'
+import { stopChildProcess } from './backendLifecycle.js'
+import { readPluginStateFile } from './pluginState.js'
 import { unpackPluginArchive } from './pluginArchive.js'
 import { verifyPackage } from './pluginPackages.js'
+import { isApiCompatible, validatePluginManifest } from '@wolftrack/plugin-sdk/manifest'
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'wolftrack-plugin', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
@@ -19,6 +22,9 @@ const __dirname = path.dirname(__filename);
 const isDev = process.env.NODE_ENV === 'development';
 const dockviewPopoutsEnabled = process.env.WOLFTRACK_ENABLE_DOCKVIEW_POPOUTS === 'true';
 const safeMode = process.argv.includes('--safe-mode') || process.env.WOLFTRACK_SAFE_MODE === '1'
+if (process.env.WOLFTRACK_PLUGIN_LIFECYCLE_TEST_USER_DATA) {
+  app.setPath('userData', process.env.WOLFTRACK_PLUGIN_LIFECYCLE_TEST_USER_DATA)
+}
 const pluginMimeTypes = {
   '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
@@ -28,6 +34,7 @@ const pluginMimeTypes = {
 function pluginRoot() { return path.join(app.getPath('userData'), 'plugins') }
 function pluginStatePath() { return path.join(pluginRoot(), 'state.json') }
 async function confirmBackendRestart(plugin, action) {
+  if (process.env.WOLFTRACK_PLUGIN_LIFECYCLE_TEST === '1') return true
   const result = await dialog.showMessageBox(BrowserWindow.getFocusedWindow(), {
     type: 'warning',
     title: 'Restart backend',
@@ -38,25 +45,6 @@ async function confirmBackendRestart(plugin, action) {
     cancelId: 1,
   })
   return result.response === 0
-}
-function isApiCompatible(range, hostVersion) {
-  if (range === '*') return true
-  const wanted = range.match(/^(\^|~)?(\d+)\.(\d+)\.(\d+)$/)
-  const host = hostVersion.match(/^(\d+)\.(\d+)\.(\d+)/)
-  if (!wanted || !host) return false
-  const [, operator, major, minor, patch] = wanted
-  const [hostMajor, hostMinor, hostPatch] = host.slice(1).map(Number)
-  const wantedMajor = Number(major)
-  const wantedMinor = Number(minor)
-  const wantedPatch = Number(patch)
-  if (!operator) return wantedMajor === hostMajor && wantedMinor === hostMinor && wantedPatch === hostPatch
-  if (operator === '^') {
-    if (wantedMajor > 0) return hostMajor === wantedMajor
-      && (hostMinor > wantedMinor || (hostMinor === wantedMinor && hostPatch >= wantedPatch))
-    if (wantedMinor > 0) return hostMajor === 0 && hostMinor === wantedMinor && hostPatch >= wantedPatch
-    return hostMajor === 0 && hostMinor === 0 && hostPatch === wantedPatch
-  }
-  return wantedMajor === hostMajor && wantedMinor === hostMinor && hostPatch >= wantedPatch
 }
 async function assertPluginCompatible(manifest) {
   const port = await backendPortPromise
@@ -71,8 +59,29 @@ async function assertPluginCompatible(manifest) {
   }
 }
 async function restartApp() {
-  app.relaunch()
-  app.exit(0)
+  if (process.env.WOLFTRACK_PLUGIN_LIFECYCLE_TEST !== '1') app.relaunch()
+  try {
+    await stopBackend()
+  } finally {
+    exitAfterBackendStop = true
+    app.exit(0)
+  }
+}
+
+async function stopBackend() {
+  if (backendStopPromise) return backendStopPromise
+  const child = backendProcess
+  if (!child) return
+  backendStopPromise = (async () => {
+    try { await stopChildProcess(child) }
+    catch (error) { console.error('Could not stop visualizer backend', error) }
+    if (backendProcess === child) backendProcess = null
+  })()
+  try {
+    await backendStopPromise
+  } finally {
+    backendStopPromise = null
+  }
 }
 async function callBackendPluginAction(id, action) {
   try {
@@ -84,10 +93,7 @@ async function callBackendPluginAction(id, action) {
   } catch (error) { console.warn(`Could not ${action} backend plugin ${id}`, error) }
 }
 async function readPluginState() {
-  try {
-    const state = JSON.parse(await fs.readFile(pluginStatePath(), 'utf8'))
-    return Array.isArray(state.plugins) ? state : { plugins: [] }
-  } catch { return { plugins: [] } }
+  return readPluginStateFile(pluginStatePath(), fs)
 }
 async function writePluginState(state) {
   await fs.mkdir(pluginRoot(), { recursive: true })
@@ -101,30 +107,6 @@ function safePluginPath(value) {
     && value.split('/').every((part) => part && part !== '.' && part !== '..'
       && !/[<>:"|?*\u0000-\u001f]/.test(part))
 }
-function validateInstalledManifest(manifest) {
-  const validAsset = (value) => safePluginPath(value)
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)
-    || !/^[a-z0-9][a-z0-9-]{1,62}$/.test(manifest.id ?? '')
-    || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(manifest.version ?? '')
-    || typeof manifest.name !== 'string' || !manifest.name.trim()
-    || typeof manifest.engines?.dashboardApi !== 'string' || typeof manifest.engines?.visualizerApi !== 'string'
-    || !validAsset(manifest.ui?.entry) || (manifest.ui?.css !== undefined && !validAsset(manifest.ui.css))
-    || (manifest.backend !== undefined && !validAsset(manifest.backend))) {
-    throw new Error('Plugin manifest is invalid')
-  }
-  const validPermissions = ['data:read', 'storage', 'backend']
-  if (manifest.permissions !== undefined && (!Array.isArray(manifest.permissions)
-    || manifest.permissions.some((permission) => !validPermissions.includes(permission)))) {
-    throw new Error('Plugin manifest permissions are invalid')
-  }
-  if (manifest.contributes !== undefined && (!manifest.contributes || typeof manifest.contributes !== 'object'
-    || Array.isArray(manifest.contributes) || Object.values(manifest.contributes).some((values) =>
-      !Array.isArray(values) || values.some((value) => typeof value !== 'string')))) {
-    throw new Error('Plugin manifest contributions are invalid')
-  }
-  return manifest
-}
-
 async function installPluginArchive(filePath, checksumText, expectedId) {
   if (!filePath.toLowerCase().endsWith('.wtplugin')) throw new Error('Choose a .wtplugin file')
   const packageBytes = await fs.readFile(filePath)
@@ -132,7 +114,7 @@ async function installPluginArchive(filePath, checksumText, expectedId) {
   const files = unpackPluginArchive(packageBytes)
   const manifestBytes = files.get('manifest.json')
   if (!manifestBytes) throw new Error('Plugin archive is missing manifest.json')
-  const manifest = validateInstalledManifest(JSON.parse(manifestBytes.toString('utf8')))
+  const manifest = validatePluginManifest(JSON.parse(manifestBytes.toString('utf8')))
   if (expectedId && manifest.id !== expectedId) throw new Error(`The release URL contains ${manifest.id}, not ${expectedId}`)
   if (!files.has(manifest.ui.entry) || (manifest.ui.css && !files.has(manifest.ui.css))
     || (manifest.backend && !files.has(manifest.backend))) throw new Error('Plugin archive is missing a manifest asset')
@@ -192,7 +174,10 @@ async function checksumForLocalPackage(filePath) {
 async function downloadPluginPackage(packageUrl) {
   let url
   try { url = new URL(packageUrl) } catch { throw new Error('Enter a valid plugin release URL') }
-  if (url.protocol !== 'https:' || url.search || url.hash || !url.pathname.toLowerCase().endsWith('.wtplugin')) {
+  const testLoopbackHttp = process.env.WOLFTRACK_PLUGIN_LIFECYCLE_TEST === '1'
+    && url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)
+  if ((!testLoopbackHttp && url.protocol !== 'https:') || url.search || url.hash
+    || !url.pathname.toLowerCase().endsWith('.wtplugin')) {
     throw new Error('Plugin release URL must be an HTTPS .wtplugin asset URL')
   }
   const [packageResponse, checksumResponse] = await Promise.all([
@@ -299,7 +284,7 @@ ipcMain.handle('plugins:load-unpacked', async () => {
   const result = await dialog.showOpenDialog({ properties: ['openDirectory'] })
   if (result.canceled || !result.filePaths[0]) return null
   const root = result.filePaths[0]
-  const manifest = validateInstalledManifest(JSON.parse(await fs.readFile(path.join(root, 'manifest.json'), 'utf8')))
+  const manifest = validatePluginManifest(JSON.parse(await fs.readFile(path.join(root, 'manifest.json'), 'utf8')))
   if (!await fs.stat(path.join(root, manifest.ui.entry)).catch(() => null)) throw new Error('Plugin UI entry was not found')
   const state = await readPluginState()
   state.plugins = state.plugins.filter((item) => item.id !== manifest.id)
@@ -327,8 +312,12 @@ ipcMain.handle('plugins:set-enabled', async (_event, id, enabled) => {
   const wasEnabled = plugin.enabled
   const next = Boolean(enabled) && !safeMode
   let manifest = {}
-  try { manifest = JSON.parse(await fs.readFile(path.join(plugin.path, 'manifest.json'), 'utf8')) }
-  catch { /* The renderer reports malformed manifests. */ }
+  try {
+    manifest = validatePluginManifest(JSON.parse(await fs.readFile(path.join(plugin.path, 'manifest.json'), 'utf8')))
+  } catch (error) {
+    if (next) throw error
+    // A malformed plugin can still be disabled or removed.
+  }
   if (manifest.backend && plugin.enabled !== next) {
     if (next) await assertPluginCompatible(manifest)
     if (!await confirmBackendRestart(manifest, next ? 'enable its backend routes' : 'disable its backend routes')) return plugin.enabled
@@ -362,7 +351,9 @@ ipcMain.handle('plugins:rollback', async (_event, id) => {
   const plugin = state.plugins.find((item) => item.id === id)
   if (!plugin?.previousVersions?.length) return false
   const previous = plugin.previousVersions[0]
-  const previousManifest = JSON.parse(await fs.readFile(path.join(previous.path, 'manifest.json'), 'utf8'))
+  const previousManifest = validatePluginManifest(
+    JSON.parse(await fs.readFile(path.join(previous.path, 'manifest.json'), 'utf8')),
+  )
   const currentManifest = JSON.parse(await fs.readFile(path.join(plugin.path, 'manifest.json'), 'utf8'))
   const backendChanged = Boolean(previousManifest.backend || currentManifest.backend)
   if (previousManifest.backend && plugin.enabled) await assertPluginCompatible(previousManifest)
@@ -581,6 +572,8 @@ ipcMain.handle('discover-daq-services', async () => {
 })
 
 let backendProcess = null;
+let backendStopPromise = null
+let exitAfterBackendStop = false
 const backendAuthToken = randomBytes(32).toString('hex')
 let backendPortResolver = null;
 let backendPortRejecter = null;
@@ -629,7 +622,8 @@ function startBackend() {
     backendPath = path.join(backendDir, executableName);
     backendProcess = spawn(backendPath, [], {
       cwd: backendDir,
-      env: backendEnv
+      env: backendEnv,
+      detached: process.platform !== 'win32',
     });
   } else {
     // In development, run the python script directly
@@ -637,7 +631,8 @@ function startBackend() {
     backendPath = path.join(visualizerDir, 'src/app.py');
     backendProcess = spawn('uv', ['run', 'python', backendPath], {
       cwd: visualizerDir,
-      env: backendEnv
+      env: backendEnv,
+      detached: process.platform !== 'win32',
     });
   }
 
@@ -688,10 +683,15 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('before-quit', () => {
-  if (backendProcess) {
-    backendProcess.kill();
-  }
+app.on('before-quit', (event) => {
+  if (exitAfterBackendStop) return
+  event.preventDefault()
+  void stopBackend().catch((error) => {
+    console.error('Could not stop visualizer backend during app shutdown', error)
+  }).finally(() => {
+    exitAfterBackendStop = true
+    app.exit(0)
+  })
 });
 
 app.on('window-all-closed', () => {

@@ -16,6 +16,10 @@ is the complete example: it contributes a widget and view, reads shared
 telemetry, stores a per-plugin signal selection, and calls a backend route. The
 smaller `sample-plugin` remains a minimal UI-only example.
 
+The canonical manifest rules are in
+`packages/plugin-sdk/manifest.schema.json`. A plugin that declares a Python
+`backend` entry must also list the `backend` permission.
+
 Use `@wolftrack/plugin-sdk` for the public context and contribution types.
 `activate(ctx)` registers UI contributions and may return a cleanup function.
 Clean up timers and other resources when deactivated. External plugins should

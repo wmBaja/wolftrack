@@ -21,6 +21,10 @@ with tempfile.TemporaryDirectory(prefix="wolftrack-plugin-smoke-") as temporary:
     backend_package.mkdir(parents=True)
     (plugin / "manifest.json").write_text(json.dumps({
         "id": "sample-plugin",
+        "name": "Sample Plugin",
+        "version": "1.0.0",
+        "engines": {"dashboardApi": "^1.0.0", "visualizerApi": "^1.0.0"},
+        "ui": {"entry": "ui/index.mjs"},
         "backend": "backend/__init__.py",
         "permissions": ["backend"],
     }), encoding="utf-8")

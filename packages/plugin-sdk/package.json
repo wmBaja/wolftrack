@@ -6,6 +6,11 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./manifest": "./src/manifest.ts"
+    "./manifest": "./src/manifest.ts",
+    "./manifest.schema.json": "./manifest.schema.json",
+    "./test-fixtures/api-compatibility.json": "./test-fixtures/api-compatibility.json"
+  },
+  "dependencies": {
+    "ajv": "^8.18.0"
   }
 }

@@ -1,34 +1,13 @@
 import type { PluginManifest } from './index'
+import Ajv2020 from 'ajv/dist/2020.js'
+import manifestSchema from '../manifest.schema.json' with { type: 'json' }
 
-const idPattern = /^[a-z0-9][a-z0-9-]{1,62}$/
-const semverPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isPluginPath(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && !value.startsWith('/')
-    && !value.includes('\\') && value.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
-}
+const validateManifest = new Ajv2020({ allErrors: true }).compile(manifestSchema)
 
 export function validatePluginManifest(value: unknown): PluginManifest {
-  if (!isRecord(value)) throw new Error('Plugin manifest must be a JSON object')
-  if (typeof value.id !== 'string' || !idPattern.test(value.id)) throw new Error('Invalid plugin id')
-  if (typeof value.name !== 'string' || value.name.trim().length === 0) throw new Error('Invalid plugin name')
-  if (typeof value.version !== 'string' || !semverPattern.test(value.version)) throw new Error('Invalid plugin version')
-  if (!isRecord(value.engines) || typeof value.engines.dashboardApi !== 'string'
-    || typeof value.engines.visualizerApi !== 'string') throw new Error('Invalid plugin engines')
-  if (!isRecord(value.ui) || !isPluginPath(value.ui.entry)
-    || (value.ui.css !== undefined && !isPluginPath(value.ui.css))) throw new Error('Invalid plugin UI paths')
-  if (value.backend !== undefined && !isPluginPath(value.backend)) throw new Error('Invalid plugin backend path')
-  const permissions = value.permissions ?? []
-  if (!Array.isArray(permissions) || permissions.some((item) =>
-    !['data:read', 'storage', 'backend'].includes(String(item)))) throw new Error('Invalid plugin permissions')
-  const contributes = value.contributes ?? {}
-  if (!isRecord(contributes) || Object.values(contributes).some((items) =>
-    !Array.isArray(items) || items.some((item) => typeof item !== 'string'))) {
-    throw new Error('Invalid plugin contributions')
+  if (!validateManifest(value)) {
+    const details = validateManifest.errors?.map((item) => `${item.instancePath || '/'} ${item.message}`).join('; ')
+    throw new Error(`Invalid plugin manifest${details ? `: ${details}` : ''}`)
   }
   return value as unknown as PluginManifest
 }
