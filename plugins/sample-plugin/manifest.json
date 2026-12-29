@@ -1,0 +1,9 @@
+{
+  "id": "sample-plugin",
+  "name": "Sample Plugin",
+  "version": "1.0.0",
+  "engines": { "dashboardApi": "^1.0.0", "visualizerApi": "^1.0.0" },
+  "ui": { "entry": "ui/index.mjs", "css": "ui/index.css" },
+  "contributes": { "widgets": ["sample-plugin/counter"], "views": ["sample-plugin-guide"] },
+  "permissions": ["storage"]
+}

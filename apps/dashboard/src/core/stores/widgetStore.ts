@@ -30,9 +30,9 @@ export const useWidgetStore = defineStore('widgets', () => {
       .find(widget => String(widget.i) === id)
   }
 
-  function addWidget(type: string, tabId?: string): Widget {
+  function addWidget(type: string, tabId?: string, title?: string): Widget {
     const target = workspaceStore.getDashboardTab(tabId)
-    const newWidget = createWidget(type)
+    const newWidget = createWidget(type, title)
     if (!target) return newWidget
     if (target.layout.widgets.length === 0) {
       target.layout.widgets.push(newWidget)

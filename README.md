@@ -8,12 +8,13 @@ WolfTrack is a cross-platform Electron application for viewing live and recorded
 apps/dashboard/   Electron and Vue application
 apps/visualizer/  FastAPI telemetry backend
 packages/plugin-sdk/  Type-only contribution and plugin-context contracts
-plugins/             Reserved for separately packaged plugins in later phases
+plugins/             Plugin source packages, including UI and backend code
 ```
 
 The dashboard is organized as a shell around shared core services and built-in
 features. See [the dashboard architecture guide](apps/dashboard/README.md) for
-the contribution flow and current boundaries.
+the contribution flow and current boundaries. New team members can start with the
+[onboarding guide](docs/onboarding.md).
 
 ## Architecture
 
@@ -39,6 +40,9 @@ queries through core services.
 
 The plugin SDK currently defines TypeScript contribution contracts. Built-in features
 use those contracts, while loading third-party plugins remains future work.
+The internal `signal-statistics` feature is the reference implementation for widget, view,
+data, storage, and backend route contributions. Its initial context contract is documented in
+the [plugin author guide](docs/plugin-author-guide.md).
 
 ## Development
 
@@ -58,6 +62,7 @@ Useful commands from the repository root:
 npm run type-check
 npm run test:unit
 npm run test:e2e
+npm run test:perf       # manual Chromium synthetic performance test
 npm run lint
 npm run electron:build
 ```

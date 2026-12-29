@@ -1,0 +1,141 @@
+name: Plugin CI and releases
+
+on:
+  push:
+    branches: [main, dev]
+    paths: ['plugins/**']
+    tags: ['*-v*']
+  pull_request:
+    branches: [main, dev]
+    paths: ['plugins/**']
+  workflow_dispatch:
+    inputs:
+      plugin_id:
+        description: Plugin directory under plugins
+        required: true
+        type: string
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    outputs:
+      run_plugin: ${{ steps.targets.outputs.run_plugin }}
+      plugin_release: ${{ steps.targets.outputs.plugin_release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Select affected plugins
+        id: targets
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            plugin_id="${GITHUB_REF_NAME%-v*}"
+            if [[ ! "$GITHUB_REF_NAME" =~ ^[a-z0-9][a-z0-9-]{1,62}-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "run_plugin=false" >> "$GITHUB_OUTPUT"
+              echo "plugin_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ ! -f "plugins/$plugin_id/package.json" ]]; then
+              echo "run_plugin=false" >> "$GITHUB_OUTPUT"
+              echo "plugin_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            ids="$plugin_id"
+            echo "plugin_release=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            ids='${{ inputs.plugin_id }}'
+            echo "plugin_release=false" >> "$GITHUB_OUTPUT"
+          else
+            base="${{ github.event.pull_request.base.sha || github.event.before }}"
+            ids="$(git diff --name-only "$base" "$GITHUB_SHA" -- plugins/ | awk -F/ 'NF > 2 { print $2 }' | sort -u | tr '\n' ' ')"
+            echo "plugin_release=false" >> "$GITHUB_OUTPUT"
+          fi
+          for id in $ids; do
+            [[ "$id" =~ ^[a-z0-9][a-z0-9-]{1,62}$ ]] || { echo "Invalid plugin id: $id"; exit 1; }
+            [[ -f "plugins/$id/package.json" ]] || { echo "Unknown plugin: $id"; exit 1; }
+          done
+          if [[ -z "$ids" ]]; then
+            echo 'run_plugin=false' >> "$GITHUB_OUTPUT"
+            echo 'plugin_release=false' >> "$GITHUB_OUTPUT"
+            echo 'No plugin source changes found; skipping package build.'
+            exit 0
+          fi
+          echo "run_plugin=true" >> "$GITHUB_OUTPUT"
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+      - name: Install workspace dependencies
+        if: steps.targets.outputs.run_plugin == 'true'
+        run: npm ci
+      - uses: actions/setup-python@v7
+        if: steps.targets.outputs.run_plugin == 'true'
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v10.4.0
+        if: steps.targets.outputs.run_plugin == 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/visualizer/uv.lock
+      - name: Install backend test dependencies
+        if: steps.targets.outputs.run_plugin == 'true'
+        working-directory: apps/visualizer
+        run: uv sync
+      - name: Test package extraction and checksum verification
+        if: steps.targets.outputs.run_plugin == 'true'
+        run: npm run test:electron --workspace @wolftrack/dashboard
+      - name: Build, test, package and checksum plugins
+        if: steps.targets.outputs.run_plugin == 'true'
+        shell: bash
+        env:
+          PLUGIN_IDS: ${{ steps.targets.outputs.ids }}
+        run: |
+          mkdir -p plugin-artifacts
+          for id in $PLUGIN_IDS; do
+            directory="plugins/$id"
+            npm run test --if-present --prefix "$directory"
+            if compgen -G "$directory/tests/test_*.py" > /dev/null; then
+              uv run --project apps/visualizer pytest "$directory/tests"
+            fi
+            npm run build --prefix "$directory"
+            npm run pack-plugin --workspace @wolftrack/dashboard -- "$id"
+            if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+              version="$(node -p "require('./$directory/manifest.json').version")"
+              [[ "$GITHUB_REF_NAME" == "$id-v$version" ]] || { echo "Tag version does not match $id manifest version $version"; exit 1; }
+            fi
+            package="$(find "$directory" -maxdepth 1 -type f -name '*.wtplugin' -print -quit)"
+            [[ -n "$package" ]] || { echo "Pack step did not produce a .wtplugin for $id"; exit 1; }
+            sha256sum "$package" > "$package.sha256"
+            cp "$package" "$package.sha256" plugin-artifacts/
+          done
+      - name: Upload plugin packages
+        uses: actions/upload-artifact@v6
+        if: steps.targets.outputs.run_plugin == 'true'
+        with:
+          name: plugin-packages
+          path: plugin-artifacts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: needs.plugin.outputs.plugin_release == 'true'
+    needs: plugin
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download plugin package and checksum
+        uses: actions/download-artifact@v7
+        with:
+          name: plugin-packages
+          path: artifacts
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: ${{ github.ref_name }}
+          files: |
+            artifacts/*.wtplugin
+            artifacts/*.wtplugin.sha256

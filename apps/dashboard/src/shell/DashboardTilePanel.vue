@@ -4,6 +4,7 @@ import type { Direction, GridviewPanelApi } from 'dockview-vue'
 import ContextMenu from '@imengyu/vue3-context-menu'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
 import { useWidgetStore } from '@/core/stores/widgetStore'
+import BaseWidget from '@/core/components/BaseWidget.vue'
 import { widgets } from '@/shell/registries'
 import MissingWidget from '@/shell/MissingWidget.vue'
 import PluginErrorBoundary from '@/shell/PluginErrorBoundary.vue'
@@ -42,6 +43,8 @@ const placePendingWidget = inject<(placement: WidgetPlacement) => void>('wolftra
 const isPlacementTarget = computed(() => pendingPlacement?.value?.tabId === props.params.tabId)
 const placementDirection = ref<SplitDirection | null>(null)
 const component = computed<Component>(() => widgets.get(widget.value?.type ?? '')?.component ?? MissingWidget)
+const isPluginWidget = computed(() => Boolean(widgets.get(widget.value?.type ?? '')?.pluginId))
+const widgetIcon = computed(() => widgets.get(widget.value?.type ?? '')?.icon ?? '🧩')
 const availableWidgets = computed(() => [...widgets.entries.value].sort((a, b) => a.title.localeCompare(b.title)))
 const otherDashboards = computed(() => workspaceStore.tabs.filter(
   (tab) => tab.kind === 'dashboard' && tab.id !== props.params.tabId,
@@ -74,6 +77,7 @@ function replaceWidget(type: string, title: string) {
 }
 
 function showWidgetMenu(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest('.base-widget')) return
   event.preventDefault()
   ContextMenu.showContextMenu({
     x: event.x,
@@ -253,7 +257,10 @@ function showDropPreview(target: HTMLElement, direction: Direction) {
     >
       <div class="tile-panel__content">
         <PluginErrorBoundary :owner-id="String(widget?.type ?? 'unknown widget')" @disable="widgetStore.removeWidget(params.widgetId, params.tabId)">
-          <component :is="component" :widget-id="params.widgetId" />
+          <BaseWidget v-if="isPluginWidget" :widget-id="params.widgetId" :icon="widgetIcon">
+            <component :is="component" :widget-id="params.widgetId" />
+          </BaseWidget>
+          <component v-else :is="component" :widget-id="params.widgetId" />
         </PluginErrorBoundary>
       </div>
       <div

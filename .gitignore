@@ -6,6 +6,9 @@ apps/dashboard/dist-electron/
 apps/dashboard/release/
 apps/dashboard/backend/
 apps/dashboard/coverage/
+plugins/*/dist/
+*.wtplugin
+*.wtplugin.sha256
 apps/dashboard/test-results/
 apps/dashboard/playwright-report/
 apps/dashboard/.vscode/*
@@ -13,6 +16,8 @@ apps/dashboard/.vscode/*
 *.tsbuildinfo
 
 # Python environments, caches, and build output
+__pycache__/
+*.py[codz]
 apps/visualizer/**/__pycache__/
 apps/visualizer/**/*.py[codz]
 apps/visualizer/*$py.class

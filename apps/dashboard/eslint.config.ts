@@ -50,6 +50,7 @@ export default defineConfigWithVueTs(
         { type: 'data-source', pattern: 'src/features/data-source/**' },
         { type: 'file-manager', pattern: 'src/features/file-manager/**' },
         { type: 'export', pattern: 'src/features/export/**' },
+        { type: 'signal-statistics', pattern: 'src/features/signal-statistics/**' },
         { type: 'sdk', pattern: '../../packages/plugin-sdk/src/**' },
       ],
       'boundaries/files': [
@@ -67,6 +68,7 @@ export default defineConfigWithVueTs(
           { from: { element: { type: 'data-source' } }, allow: { to: { element: { types: ['data-source', 'core', 'sdk'] } } } },
           { from: { element: { type: 'file-manager' } }, allow: { to: { element: { types: ['file-manager', 'core', 'sdk'] } } } },
           { from: { element: { type: 'export' } }, allow: { to: { element: { types: ['export', 'core', 'sdk'] } } } },
+          { from: { element: { type: 'signal-statistics' } }, allow: { to: { element: { types: ['signal-statistics', 'core', 'sdk'] } } } },
           { from: { element: { type: 'sdk' } }, allow: { to: { element: { type: 'sdk' } } } },
           { from: { file: { categories: 'test' } }, allow: { to: { element: { types: ['shell', 'core', 'charts', 'data-source', 'file-manager', 'export', 'sdk'] } } } },
         ],

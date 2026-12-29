@@ -1,0 +1,14 @@
+const Vue = globalThis.__WOLFTRACK_VUE__
+export const ref = Vue.ref
+export const computed = Vue.computed
+export const defineComponent = Vue.defineComponent
+export const openBlock = Vue.openBlock
+export const createElementBlock = Vue.createElementBlock
+export const createElementVNode = Vue.createElementVNode
+export const createTextVNode = Vue.createTextVNode
+export const toDisplayString = Vue.toDisplayString
+export const normalizeClass = Vue.normalizeClass
+export const normalizeStyle = Vue.normalizeStyle
+export const Fragment = Vue.Fragment
+export const createVNode = Vue.createVNode
+export const resolveComponent = Vue.resolveComponent

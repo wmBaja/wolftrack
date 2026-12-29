@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wolftrack.dev/schemas/plugin-manifest-1.0.0.json",
+  "title": "WolfTrack plugin manifest",
+  "type": "object",
+  "required": ["id", "name", "version", "engines", "ui"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
+    "name": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "engines": {
+      "type": "object",
+      "required": ["dashboardApi", "visualizerApi"],
+      "properties": {
+        "dashboardApi": { "$ref": "#/$defs/apiRange" },
+        "visualizerApi": { "$ref": "#/$defs/apiRange" }
+      },
+      "additionalProperties": false
+    },
+    "ui": {
+      "type": "object",
+      "required": ["entry"],
+      "properties": {
+        "entry": { "$ref": "#/$defs/assetPath" },
+        "css": { "$ref": "#/$defs/assetPath" }
+      },
+      "additionalProperties": false
+    },
+    "backend": { "$ref": "#/$defs/assetPath" },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["data:read", "storage", "backend"] }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["backend"] },
+      "then": {
+        "required": ["permissions"],
+        "properties": { "permissions": { "contains": { "const": "backend" } } }
+      }
+    }
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "apiRange": {
+      "type": "string",
+      "pattern": "^(\\*|[~^]?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))$"
+    },
+    "assetPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|/)\\.\\.?(/|$))(?!.*[<>:\\u0022|?*\\u0000-\\u001f]).+$"
+    }
+  }
+}

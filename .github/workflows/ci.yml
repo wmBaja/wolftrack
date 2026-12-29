@@ -58,7 +58,8 @@ jobs:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v10.4.0
         with:
-          enable-cache: false
+          enable-cache: true
+          cache-dependency-glob: apps/visualizer/uv.lock
       - name: Install backend dependencies
         working-directory: apps/visualizer
         run: uv sync
@@ -70,7 +71,15 @@ jobs:
         run: uv run ruff check src tests
       - name: Build backend
         working-directory: apps/visualizer
-        run: uv run pyinstaller --name wolftrack-visualizer --onedir --noconfirm --clean --paths src src/app.py
+        run: uv run python scripts/build_backend.py
+      - name: Check plugin import allowlist in frozen backend
+        shell: bash
+        working-directory: apps/visualizer
+        run: python scripts/check_frozen_plugin_imports.py "dist/wolftrack-visualizer/wolftrack-visualizer${{ runner.os == 'Windows' && '.exe' || '' }}"
+      - name: Smoke test backend plugin in frozen executable
+        shell: bash
+        working-directory: apps/visualizer
+        run: python scripts/check_frozen_plugin_smoke.py "dist/wolftrack-visualizer/wolftrack-visualizer${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: Upload backend artifact
         uses: actions/upload-artifact@v6
         with:
@@ -142,6 +151,8 @@ jobs:
         run: npm run lint --workspace @wolftrack/dashboard
       - name: Run dashboard unit tests
         run: npm run test:unit --workspace @wolftrack/dashboard -- --run
+      - name: Run Electron main-process unit tests
+        run: npm run test:electron --workspace @wolftrack/dashboard
       - name: Build dashboard for end-to-end tests
         run: npm run build --workspace @wolftrack/dashboard
       - name: Install Playwright browsers on Linux
@@ -154,6 +165,17 @@ jobs:
         run: npx playwright install
       - name: Run dashboard end-to-end tests
         run: npm run test:e2e --workspace @wolftrack/dashboard
+      - name: Build unpacked Electron app for lifecycle smoke test
+        working-directory: apps/dashboard
+        run: npx electron-builder --dir --publish never
+      - name: Run packaged plugin lifecycle smoke test on Linux
+        if: runner.os == 'Linux'
+        working-directory: apps/dashboard
+        run: xvfb-run -a node electron/pluginLifecycle.smoke.mjs
+      - name: Run packaged plugin lifecycle smoke test
+        if: runner.os != 'Linux'
+        working-directory: apps/dashboard
+        run: node electron/pluginLifecycle.smoke.mjs
       - name: Build Electron installer
         working-directory: apps/dashboard
         run: npx electron-builder --publish never

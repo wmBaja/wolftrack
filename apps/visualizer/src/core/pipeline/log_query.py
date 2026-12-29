@@ -348,6 +348,30 @@ class LogQueryService:
 
             return result
 
+    def statistics(self, signals: list[str]) -> dict[str, dict[str, float | int]]:
+        """Return exact aggregate values for the requested indexed signals."""
+        with self._state_lock:
+            if self.status != "ready" or not self.conn:
+                return {}
+
+            cursor = self.conn.cursor()
+            result: dict[str, dict[str, float | int]] = {}
+            for signal_id in dict.fromkeys(signals):
+                cursor.execute(
+                    "SELECT MIN(value), MAX(value), AVG(value), COUNT(*) "
+                    "FROM signals WHERE signal_id = ?",
+                    (signal_id,),
+                )
+                minimum, maximum, mean, count = cursor.fetchone()
+                if count:
+                    result[signal_id] = {
+                        "min": minimum,
+                        "max": maximum,
+                        "mean": mean,
+                        "count": count,
+                    }
+            return result
+
     def stop(self) -> None:
         with self._state_lock:
             self._cancel_active_job_locked()

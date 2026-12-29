@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import BaseWidget from './BaseWidget.vue'
+import BaseWidget from '@/core/components/BaseWidget.vue'
 import UplotChart from './UplotChart.vue'
+import SignalTree from './SignalTree.vue'
 import { useWidgetStore } from '@/core/stores/widgetStore'
+import { useDbcStore } from '@/core/stores/dbcStore'
 import { buildChartRenderModel, type ChartSampleRate, type SignalSamples } from '../lib/chartData'
 import type { PluginDataContext } from '@wolftrack/plugin-sdk'
 
@@ -12,9 +14,11 @@ const props = defineProps<{
 }>()
 
 const widgetStore = useWidgetStore()
+const dbcStore = useDbcStore()
 const baseWidgetRef = ref<InstanceType<typeof BaseWidget>>()
 const widget = computed(() => widgetStore.getWidgetById(props.widgetId))
 const signals = computed(() => widget.value?.signals || [])
+const localSignals = ref([...signals.value])
 const { snapshot: dataSnapshot, refresh } = props.dataApi.useSignals(props.widgetId, signals)
 const snapshot = computed(() => {
   const data = dataSnapshot.value
@@ -33,6 +37,19 @@ const snapshot = computed(() => {
 const chartStatsRef = ref<HTMLElement>()
 const isStatsOpen = ref(false)
 const sampleRates = ref<ChartSampleRate[]>([])
+
+function removeSignal(signal: string) {
+  localSignals.value = localSignals.value.filter((item) => item !== signal)
+}
+
+function addSignal(signal: string) {
+  if (!localSignals.value.includes(signal)) localSignals.value.push(signal)
+}
+
+function onConfigurationChange(isOpen: boolean) {
+  if (isOpen) localSignals.value = [...signals.value]
+  else widgetStore.updateWidget(props.widgetId, { signals: [...localSignals.value] })
+}
 
 function formatSamplesPerSecond(rate: number | null) {
   if (rate == null) return '—'
@@ -65,7 +82,7 @@ defineExpose({ startEditTitle })
 </script>
 
 <template>
-  <BaseWidget ref="baseWidgetRef" :widget-id="widgetId" icon="📈" @refresh="refresh">
+  <BaseWidget ref="baseWidgetRef" :widget-id="widgetId" icon="📈" @refresh="refresh" @configuration-change="onConfigurationChange">
     <template #header-actions>
       <div v-if="widget?.signals?.length" ref="chartStatsRef" class="chart-stats">
         <button
@@ -96,6 +113,24 @@ defineExpose({ startEditTitle })
           </dl>
           <p v-if="sampleRates.length === 0" class="chart-stats__empty">Waiting for chart data…</p>
         </div>
+      </div>
+    </template>
+    <template #configuration="{ toggleConfig }">
+      <div class="config-panel">
+        <h4>Signals Config</h4>
+        <div class="signal-list">
+          <div v-for="signal in localSignals" :key="signal" class="signal-tag">
+            {{ signal }}
+            <button type="button" @click="removeSignal(signal)">×</button>
+          </div>
+        </div>
+        <SignalTree
+          :signals="dbcStore.signals"
+          :selected-signals="localSignals"
+          @add="addSignal"
+          @remove="removeSignal"
+        />
+        <button class="save-btn" @click="toggleConfig">Done</button>
       </div>
     </template>
     <template #default>
@@ -150,6 +185,9 @@ defineExpose({ startEditTitle })
 .save-btn:hover {
   opacity: 0.9;
 }
+.config-panel { display: flex; height: 100%; min-height: 0; flex-direction: column; gap: 10px; overflow: hidden; padding: 10px; }
+.signal-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.signal-tag { display: flex; align-items: center; gap: 6px; border-radius: 4px; background: var(--color-accent); padding: 4px 8px; color: white; font-size: 12px; }
 
 .chart-stats {
   position: relative;

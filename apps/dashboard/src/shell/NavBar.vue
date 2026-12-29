@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, h, type Component } from 'vue'
 import ContextMenu from '@imengyu/vue3-context-menu'
-import { commands, panels } from '@/shell/registries'
+import { commands, panels, widgets } from '@/shell/registries'
 import { useWorkspaceStore } from '@/core/stores/workspaceStore'
+import { useWidgetStore } from '@/core/stores/widgetStore'
 import { commandsForTab } from '@/shell/contextCommands'
 import PluginErrorBoundary from '@/shell/PluginErrorBoundary.vue'
 import { menuPositionBelow } from '@/shell/menuPosition'
+import PluginManager from './PluginManager.vue'
 
 const workspaceStore = useWorkspaceStore()
+const widgetStore = useWidgetStore()
 const sortPanels = (a: (typeof panels.entries.value)[number], b: (typeof panels.entries.value)[number]) => (a.order ?? 0) - (b.order ?? 0)
 const leftToolbarPanels = computed(() => panels.entries.value
   .filter((panel) => panel.location === 'toolbar' && panel.alignment === 'left')
@@ -16,6 +19,7 @@ const rightToolbarPanels = computed(() => panels.entries.value
   .filter((panel) => panel.location === 'toolbar' && panel.alignment !== 'left')
   .sort(sortPanels))
 const contextualCommands = computed(() => commandsForTab(commands.entries.value, workspaceStore.activeTab))
+const pluginWidgets = computed(() => widgets.entries.value.filter((widget) => widget.pluginId))
 const isDashboardActive = computed(() => workspaceStore.activeTab?.kind === 'dashboard')
 
 function runCommand(tabId: string, command: (typeof contextualCommands.value)[number]) {
@@ -29,18 +33,25 @@ function runActiveCommand(command: (typeof contextualCommands.value)[number]) {
 
 function showAddWidgetMenu(event: MouseEvent) {
   const tab = workspaceStore.activeTab
-  if (!tab || tab.kind !== 'dashboard' || contextualCommands.value.length === 0) return
+  if (!tab || tab.kind !== 'dashboard' || (contextualCommands.value.length === 0 && pluginWidgets.value.length === 0)) return
 
   ContextMenu.showContextMenu({
     ...menuPositionBelow(event.currentTarget),
     customClass: 'toolbar-dropdown-menu',
     theme: 'mac dark',
     zIndex: 1000,
-    items: contextualCommands.value.map((command) => ({
-      label: command.title,
-      icon: h('span', command.icon ?? ''),
-      onClick: () => runCommand(tab.id, command),
-    })),
+    items: [
+      ...contextualCommands.value.map((command) => ({
+        label: command.title,
+        icon: h('span', command.icon ?? ''),
+        onClick: () => runCommand(tab.id, command),
+      })),
+      ...pluginWidgets.value.map((widget) => ({
+        label: widget.title,
+        icon: h('span', widget.icon ?? ''),
+        onClick: () => { widgetStore.addWidget(widget.type, tab.id, widget.title) },
+      })),
+    ],
   })
 }
 
@@ -65,6 +76,7 @@ function disablePanel(id: string) {
           <img src="@/assets/images/bajaLogo-dark.png" alt="Pack Motorsports Baja SAE Logo" class="min-w h-full py-1" />
         </div>
         <div class="navbar-control-groups">
+          <PluginManager />
           <div
             v-if="isDashboardActive || contextualCommands.length"
             class="navbar-action-group navbar-context-group"
@@ -77,7 +89,7 @@ function disablePanel(id: string) {
               aria-label="Add widget"
               title="Add widget"
               class="contextual-navbar-action"
-              :disabled="contextualCommands.length === 0"
+              :disabled="contextualCommands.length === 0 && pluginWidgets.length === 0"
               @click="showAddWidgetMenu"
             >
               <span aria-hidden="true">+</span>

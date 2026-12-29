@@ -1,0 +1,10 @@
+{
+  "id": "signal-statistics",
+  "name": "Signal Statistics",
+  "version": "1.0.0",
+  "engines": { "dashboardApi": "^1.0.0", "visualizerApi": "^1.0.0" },
+  "ui": { "entry": "ui/index.mjs", "css": "ui/index.css" },
+  "backend": "backend/__init__.py",
+  "contributes": { "widgets": ["signal-statistics"], "views": ["signal-statistics.overview"] },
+  "permissions": ["data:read", "storage", "backend"]
+}

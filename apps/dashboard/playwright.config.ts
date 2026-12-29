@@ -16,6 +16,7 @@ const dashboardRoot = path.dirname(fileURLToPath(import.meta.url))
  */
 export default defineConfig({
   testDir: path.join(dashboardRoot, 'e2e'),
+  testIgnore: '**/performance.spec.ts',
   /* Maximum time one test can run for. */
   timeout: 30 * 1000,
   expect: {

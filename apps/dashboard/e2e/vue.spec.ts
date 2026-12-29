@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { packPluginArchive, unpackPluginArchive } from '../electron/pluginArchive.js'
 
 test('shows the dashboard navigation controls', async ({ page }) => {
   await page.goto('/');
@@ -7,6 +8,122 @@ test('shows the dashboard navigation controls', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Toggle File Manager' })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Log filename template' })).toBeVisible();
 });
+
+test('shows plugin state read errors in the plugin manager', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.electronAPI = {
+      isElectron: true,
+      plugins: { list: async () => { throw new Error('Plugin state is not valid JSON') } },
+    } as unknown as Window['electronAPI']
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Manage plugins' }).click()
+  await expect(page.getByText('Plugin state is not valid JSON', { exact: true })).toBeVisible()
+})
+
+test('installs and activates a plugin with a reactive widget and view', async ({ page }) => {
+  const moduleSource = `const Vue = globalThis.__WOLFTRACK_VUE__;
+    export function activate(ctx) {
+      const component = Vue.defineComponent({ setup() {
+        const count = Vue.ref(0); const doubled = Vue.computed(() => count.value * 2);
+        return () => Vue.h('button', { onClick: () => count.value++ }, 'Count ' + count.value + ' / ' + doubled.value);
+      }});
+      ctx.widgets.register({ type: 'sample-plugin/counter', title: 'Plugin Counter', component });
+      ctx.views.register({ id: 'sample-plugin-guide', title: 'Sample Plugin', pluginId: 'sample-plugin', component });
+    }`
+  const archive = packPluginArchive(new Map([
+    ['manifest.json', Buffer.from(JSON.stringify({
+    id: 'sample-plugin', name: 'Sample Plugin', version: '1.0.0',
+    engines: { dashboardApi: '^1.0.0', visualizerApi: '^1.0.0' },
+    ui: { entry: 'ui/index.mjs' }, contributes: { widgets: ['sample-plugin/counter'], views: ['sample-plugin-guide'] },
+    permissions: ['storage'],
+    }))],
+    ['ui/index.mjs', Buffer.from(moduleSource)],
+  ]))
+  const packageFiles = unpackPluginArchive(archive)
+  const plugin = JSON.parse(packageFiles.get('manifest.json')!.toString())
+  await page.route('**/api/version', (route) => route.fulfill({
+    json: { version: '1.1.2', visualizerApi: '1.0.0' },
+  }))
+  await page.addInitScript((manifest) => {
+    let enabled = localStorage.getItem('e2e-plugin-enabled') === 'true'
+    let installed = localStorage.getItem('e2e-plugin-installed') === 'true'
+    window.electronAPI = {
+      backend: { getPort: async () => 8000, getAuthToken: async () => '' },
+      plugins: {
+        list: async () => ({ safeMode: false, plugins: installed ? [{ id: manifest.id, version: manifest.version, path: '/sample', enabled, manifest }] : [] }),
+        install: async () => { installed = true; localStorage.setItem('e2e-plugin-installed', 'true'); return { id: manifest.id, version: manifest.version, enabled: false } },
+        loadUnpacked: async () => null,
+        setEnabled: async (_id, value) => { enabled = value; localStorage.setItem('e2e-plugin-enabled', String(enabled)); return enabled },
+        uninstall: async () => { installed = false; enabled = false; localStorage.removeItem('e2e-plugin-installed'); localStorage.removeItem('e2e-plugin-enabled'); return true },
+      },
+    } as unknown as Window['electronAPI']
+  }, plugin)
+  await page.route('**/__wolftrack_plugins/sample-plugin/1.0.0/ui/index.mjs', (route) => route.fulfill({
+    contentType: 'text/javascript',
+    body: packageFiles.get('ui/index.mjs')!.toString(),
+  }))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Manage plugins' }).click()
+  await page.getByRole('button', { name: 'Install/update .wtplugin' }).click()
+  await expect(page.getByText('Sample Plugin')).toBeVisible()
+  await page.getByRole('button', { name: 'Enable' }).click()
+  await page.getByRole('button', { name: 'Close plugin manager' }).click()
+  await page.getByRole('button', { name: 'Add widget' }).click()
+  await page.getByText('Plugin Counter').click()
+  const counter = page.getByRole('button', { name: 'Count 0 / 0' })
+  await expect(counter).toBeVisible()
+  await counter.click()
+  const incrementedCounter = page.getByRole('button', { name: 'Count 1 / 2' })
+  await expect(incrementedCounter).toBeVisible()
+  await incrementedCounter.click({ button: 'right' })
+  await page.getByText('Delete', { exact: true }).click()
+  await expect(incrementedCounter).toBeHidden()
+  await page.getByRole('button', { name: 'Add workspace tab' }).click()
+  await page.getByText('Sample Plugin', { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Count 0 / 0' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Count 0 / 0' })).toBeVisible()
+})
+
+test('contains a plugin component error inside its widget boundary', async ({ page }) => {
+  const manifest = {
+    id: 'broken-plugin', name: 'Broken Plugin', version: '1.0.0',
+    engines: { dashboardApi: '^1.0.0', visualizerApi: '^1.0.0' },
+    ui: { entry: 'ui/index.mjs' }, contributes: { widgets: ['broken-plugin/fails'] }, permissions: [],
+  }
+  await page.route('**/api/version', (route) => route.fulfill({
+    json: { version: '1.1.2', visualizerApi: '1.0.0' },
+  }))
+  await page.addInitScript((pluginManifest) => {
+    let enabled = false
+    window.electronAPI = {
+      backend: { getPort: async () => 8000, getAuthToken: async () => '' },
+      plugins: {
+        list: async () => ({ safeMode: false, plugins: [{ id: pluginManifest.id, version: pluginManifest.version, path: '/broken', enabled, manifest: pluginManifest }] }),
+        install: async () => ({ id: pluginManifest.id, version: pluginManifest.version, enabled: false }),
+        loadUnpacked: async () => null,
+        setEnabled: async (_id, value) => { enabled = value; return enabled },
+        uninstall: async () => true,
+      },
+    } as unknown as Window['electronAPI']
+  }, manifest)
+  await page.route('**/__wolftrack_plugins/broken-plugin/1.0.0/ui/index.mjs', (route) => route.fulfill({
+    contentType: 'text/javascript',
+    body: `const Vue = globalThis.__WOLFTRACK_VUE__;
+      export function activate(ctx) {
+        const component = Vue.defineComponent({ setup() { throw new Error('plugin render failure') }});
+        ctx.widgets.register({ type: 'broken-plugin/fails', title: 'Broken Widget', component });
+      }`,
+  }))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Manage plugins' }).click()
+  await page.getByRole('button', { name: 'Enable' }).click()
+  await page.getByRole('button', { name: 'Close plugin manager' }).click()
+  await page.getByRole('button', { name: 'Add widget' }).click()
+  await page.getByText('Broken Widget').click()
+  await expect(page.locator('.error-card')).toContainText('plugin render failure')
+})
 
 test('creates dashboard and view tabs and restores the active view state', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('dashboard-widgets', '[]'));
@@ -151,8 +268,12 @@ test('scrolls the dashboard in both directions when widget minimums exceed the v
   }))).toEqual({ horizontal: true, vertical: true })
 
   const firstTile = await page.locator('.tile-panel').first().boundingBox()
-  expect(firstTile?.width).toBeGreaterThanOrEqual(319)
-  expect(firstTile?.height).toBeGreaterThanOrEqual(219)
+  const canvasZoom = await page.locator('.tile-grid').evaluate((element) => {
+    const transform = getComputedStyle(element).transform
+    return transform === 'none' ? 1 : new DOMMatrixReadOnly(transform).a
+  })
+  expect((firstTile?.width ?? 0) / canvasZoom).toBeGreaterThanOrEqual(319)
+  expect((firstTile?.height ?? 0) / canvasZoom).toBeGreaterThanOrEqual(219)
 
   await viewport.evaluate((element) => {
     element.scrollTo({ left: element.scrollWidth, top: element.scrollHeight })
@@ -398,6 +519,8 @@ test('renders registered features and preserves an unavailable saved widget', as
   await page.goto('/');
 
   await expect(page.getByText('Widget unavailable')).toBeVisible();
+  await page.getByRole('button', { name: 'Remove widget' }).click();
+  await expect(page.getByText('Widget unavailable')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Toggle File Manager' })).toBeVisible();
   await page.getByRole('button', { name: 'Toggle File Manager' }).click();
   await expect(page.getByRole('heading', { name: 'File Manager' })).toBeVisible();
@@ -410,6 +533,5 @@ test('renders registered features and preserves an unavailable saved widget', as
   await page.reload();
   await page.getByRole('button', { name: 'Add widget' }).click();
   await page.getByText('Add Chart Widget').click();
-  await page.getByRole('button', { name: 'Add a full-height column to the right of the canvas' }).click();
   await expect(page.getByText('No signals configured.')).toBeVisible();
 });

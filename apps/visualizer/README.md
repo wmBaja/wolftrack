@@ -16,6 +16,21 @@ The default bind address is loopback (`FASTAPI_HOST=127.0.0.1`). Non-loopback bi
 
 `GET /api/version` returns the application version and `visualizerApi` semver. The API version describes the backend contract used by plugins: additive compatible changes increment the minor version, and any breaking contract change increments the major version. The app version tracks the dashboard release version.
 
+Built-in backend features receive the narrow `BackendContext` from
+`src/core/backend_context.py`. It exposes read-only signal descriptors, DBC signal lookup,
+log status and exact log statistics, namespaced route registration, and shutdown cleanup
+hooks. Feature code does not receive `PipelineManager`, the FastAPI app, or raw cantools
+objects. The bundled `signal-statistics` feature is the v0 reference. External backend
+packages export `activate(context)`, register routes with `context.register_plugin_route(method,
+path, endpoint)`, and may register cleanup hooks, background tasks, or subscription cleanup.
+Enabled packages are read from the state file named by `WOLFTRACK_PLUGIN_STATE` and served under
+`/api/plugins/<id>`. See the [plugin author guide](../../docs/plugin-author-guide.md).
+
+`plugin-import-allowlist.txt` is the backend plugin import contract for packaged builds. CI
+imports every listed module inside the frozen executable and starts a sample plugin package on
+Linux, Windows, and macOS. Plugins must use only these modules and the standard-library modules
+listed there; adding a dependency requires a core backend change.
+
 ## Launch and packaging
 
 The backend remains launchable as `uv run python src/app.py` and as the PyInstaller executable. Electron reads only `WOLFTRACK_WS_PORT=<n>` from stdout for startup discovery; keep that marker unchanged. The packaged backend uses `--onedir`: on this Linux development host, three launches reached the authenticated API in a median 0.584 s, compared with 0.811 s for `--onefile`. The installer bundles the directory contents under `resources/backend/`.
